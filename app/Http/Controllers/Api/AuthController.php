@@ -46,6 +46,7 @@ class AuthController extends Controller
         }
 
         // Si las credenciales son correctas, creo un token de acceso para la API móvil
+        // (el usuario no verificado también recibe token: lo necesita para llamar a /auth/email/*)
         $token = $user->createToken('mobile-app')->plainTextToken;
 
         // Devuelvo la respuesta con los datos del usuario y el token
@@ -57,6 +58,7 @@ class AuthController extends Controller
                     'name' => $user->name,
                     'username' => $user->username,
                     'email' => $user->email,
+                    'email_verified_at' => $user->email_verified_at, // NUEVO: el front decide si manda a verificar
                     // Construyo la URL completa de la imagen de perfil o uso una por defecto
                     'imagen_url' => $user->imagen ? asset('perfiles/' . $user->imagen) : asset('img/usuario.svg'),
                     'profession' => $user->profession,
@@ -93,12 +95,24 @@ class AuthController extends Controller
                 $response = Http::withToken($token)->get('https://www.googleapis.com/oauth2/v3/userinfo');
                 if ($response->failed()) return response()->json(['success' => false, 'message' => 'Token de Google inválido'], 401);
                 $data = $response->json();
-                $socialUser = (object)['email' => $data['email'], 'name' => $data['name'], 'avatar' => $data['picture'] ?? null];
+                $socialUser = (object)[
+                    'email' => $data['email'],
+                    'name' => $data['name'],
+                    'avatar' => $data['picture'] ?? null,
+                    // NUEVO: Google indica si el correo está confirmado
+                    'verified' => (bool) ($data['email_verified'] ?? false),
+                ];
             } elseif ($provider === 'microsoft') {
                 $response = Http::withToken($token)->get('https://graph.microsoft.com/v1.0/me');
                 if ($response->failed()) return response()->json(['success' => false, 'message' => 'Error Microsoft: ' . $response->body()], 401);
                 $data = $response->json();
-                $socialUser = (object)['email' => $data['mail'] ?? $data['userPrincipalName'], 'name' => $data['displayName'], 'avatar' => null];
+                $socialUser = (object)[
+                    'email' => $data['mail'] ?? $data['userPrincipalName'],
+                    'name' => $data['displayName'],
+                    'avatar' => null,
+                    // NUEVO: Microsoft no confirma el correo; se decide abajo por dominio institucional
+                    'verified' => false,
+                ];
             }
 
             // DETECTAR UNIVERSIDAD POR DOMINIO 
@@ -110,6 +124,11 @@ class AuthController extends Controller
                 $domain = $emailParts[1]; // ues.edu.sv, utec.edu.sv
                 $universidad = \App\Models\Universidad::where('dominio', $domain)->first();
             }
+
+            // NUEVO: ¿el proveedor garantiza que el correo es real?
+            // Google confirma el correo. Microsoft solo se acepta si el dominio es institucional.
+            $emailVerified = $socialUser->verified
+                || ($provider === 'microsoft' && $universidad !== null);
 
             $user = User::where('email', $socialUser->email)->first();
 
@@ -150,6 +169,12 @@ class AuthController extends Controller
                 ]);
             }
 
+            // NUEVO: auto-verificar (cuenta nueva o existente sin verificar) si el proveedor lo garantiza.
+            // forceFill porque email_verified_at no está en $fillable.
+            if ($emailVerified && !$user->email_verified_at) {
+                $user->forceFill(['email_verified_at' => now()])->save();
+            }
+
             // Generar token de sesión
             $token = $user->createToken('mobile-app')->plainTextToken;
 
@@ -161,6 +186,7 @@ class AuthController extends Controller
                         'name' => $user->name,
                         'username' => $user->username,
                         'email' => $user->email,
+                        'email_verified_at' => $user->email_verified_at, // NUEVO
                         'imagen_url' => $user->imagen_url,
                         'universidad_id' => $user->universidad_id,
                         'carrera_id' => $user->carrera_id
@@ -178,6 +204,7 @@ class AuthController extends Controller
     /**
      * Método de registro para nuevos usuarios de la API
      * Crea un nuevo usuario y devuelve un token para acceso inmediato
+     * (el correo queda sin verificar: el front pide el código en /verify-email)
      */
     public function register(RegisterRequest $request)
     {
@@ -285,7 +312,13 @@ class AuthController extends Controller
             // Actualizar los campos de texto
             $user->name = $request->name;
             $user->username = $request->username;
+
+            // NUEVO: si cambia el correo, el nuevo debe verificarse otra vez
+            if ($request->email !== $user->email) {
+                $user->email_verified_at = null;
+            }
             $user->email = $request->email;
+
             if ($request->has('profession')) {
                 $user->profession = $request->profession;
             }

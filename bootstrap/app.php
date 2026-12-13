@@ -27,6 +27,10 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->api(prepend: [
             \Illuminate\Http\Middleware\HandleCors::class,
         ]);
+
+        $middleware->alias([
+            'verified.code' => \App\Http\Middleware\EnsureEmailIsVerifiedByCode::class,
+        ]);
     })
     ->withExceptions(function (Exceptions $exceptions) {
         // Configurar manejo personalizado de errores HTTP

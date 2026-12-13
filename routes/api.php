@@ -2,6 +2,7 @@
 
 use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\Api\AuthController;
+use App\Http\Controllers\Api\EmailVerificationController;
 use App\Http\Controllers\Api\PostController;
 use App\Http\Controllers\Api\UserController;
 use App\Http\Controllers\Api\NotificationController;
@@ -114,8 +115,37 @@ Route::get('/music/popular', [MusicSearchController::class, 'getPopular']);
 
 Route::get('/check-update', [AppUpdateController::class, 'checkUpdate']);
 
-// Rutas protegidas (requieren autenticación con token Sanctum)
+/*
+|--------------------------------------------------------------------------
+| GRUPO 1: autenticados AUNQUE NO tengan el correo verificado
+|--------------------------------------------------------------------------
+| El usuario sin verificar debe poder: pedir/validar el código, ver sus
+| datos, cerrar sesión y enviar un reporte si no logra verificar.
+*/
 Route::middleware('auth:sanctum')->group(function () {
+    // Verificación de correo por código
+    Route::prefix('auth/email')->group(function () {
+        Route::post('/send-code',   [EmailVerificationController::class, 'sendCode'])->middleware('throttle:6,1');
+        Route::post('/verify-code', [EmailVerificationController::class, 'verifyCode'])->middleware('throttle:10,1');
+    });
+
+    // Sesión y datos propios
+    Route::post('/auth/logout', [AuthController::class, 'logout']);
+    Route::get('/auth/me', [AuthController::class, 'me']);
+    Route::get('/auth/user', [AuthController::class, 'me']); // Alias para compatibilidad
+
+    // Reportes (quien no puede verificar su correo debe poder reportar)
+    Route::post('/reportes', [ReporteController::class, 'store']);
+});
+
+/*
+|--------------------------------------------------------------------------
+| GRUPO 2: autenticados Y con correo verificado
+|--------------------------------------------------------------------------
+| ⚠️ Activar 'verified.code' SOLO cuando el front (VerifyEmailView + interceptor)
+| ya esté publicado. Antes de eso, usa solo 'auth:sanctum'.
+*/
+Route::middleware(['auth:sanctum', 'verified.code'])->group(function () {
     Route::post('/realtime/auth', \App\Http\Controllers\Api\RealtimeAuthController::class);
     Route::get('/tasks-stats', [\App\Http\Controllers\Api\TaskController::class, 'stats']);
     Route::apiResource('tasks', \App\Http\Controllers\Api\TaskController::class)->only(['index', 'store', 'show', 'update', 'destroy']);
@@ -191,11 +221,7 @@ Route::middleware('auth:sanctum')->group(function () {
         });
     });
 
-    // Autenticación
-    Route::post('/auth/logout', [AuthController::class, 'logout']);
-    Route::get('/auth/me', [AuthController::class, 'me']);
-    Route::get('/auth/user', [AuthController::class, 'me']); // Alias para compatibilidad
-    Route::put('/user/edit', [AuthController::class, 'edit']); // Estadísticas de seguimiento
+    Route::put('/user/edit', [AuthController::class, 'edit']); // Editar perfil
 
     //followers count
     Route::get('/auth/followers/{id}', [FollowerController::class, 'followers']); // Alias para compatibilidad
@@ -249,9 +275,6 @@ Route::middleware('auth:sanctum')->group(function () {
     // Push Notifications - Registro de tokens de dispositivo
     Route::post('/notifications/register-device', [NotificationController::class, 'registerDevice']); // Registrar token FCM
     Route::post('/notifications/unregister-device', [NotificationController::class, 'unregisterDevice']); // Desregistrar token FCM
-
-    // Reportes de usuarios
-    Route::post('/reportes', [ReporteController::class, 'store']);
 
     // ========== CHAT ROUTES ==========
     Route::get('/chat/contacts', [App\Http\Controllers\Api\ChatApiController::class, 'getContactsJSON']);
