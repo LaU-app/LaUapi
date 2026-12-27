@@ -7,13 +7,9 @@ use Tests\TestCase;
 
 class ExampleTest extends TestCase
 {
-    /**
-     * A basic test example.
-     */
-    public function test_the_application_returns_a_successful_response(): void
+    /** La raíz del backend lleva al acceso del panel: la app vive en su propio dominio. */
+    public function test_la_raiz_lleva_al_acceso_del_panel(): void
     {
-        $response = $this->get('/');
-
-        $response->assertStatus(200);
+        $this->get('/')->assertRedirect(route('su.us.laulogin'));
     }
 }
