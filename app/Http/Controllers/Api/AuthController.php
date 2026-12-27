@@ -60,7 +60,8 @@ class AuthController extends Controller
                     // Construyo la URL completa de la imagen de perfil o uso una por defecto
                     'imagen_url' => $user->imagen ? asset('perfiles/' . $user->imagen) : asset('img/usuario.svg'),
                     'profession' => $user->profession,
-                    'insignia' => $user->insignia
+                    'insignia' => $user->insignia,
+                    'retrato' => $user->retrato,
                 ],
                 'token' => $token
             ],
@@ -162,6 +163,7 @@ class AuthController extends Controller
                         'username' => $user->username,
                         'email' => $user->email,
                         'imagen_url' => $user->imagen_url,
+                        'retrato' => $user->retrato,
                         'universidad_id' => $user->universidad_id,
                         'carrera_id' => $user->carrera_id
                     ],
@@ -263,16 +265,20 @@ class AuthController extends Controller
                 'username' => 'required|string|max:255',
                 'email' => 'required|string|email|max:255',
                 'profession' => 'nullable|string|max:255',
-                'univerdidad_id' => 'nullable|exists:universidades,id',
+                'universidad_id' => 'nullable|exists:universidades,id',
                 'carrera_id' => 'nullable|exists:carreras,id',
                 'gender' => 'nullable',
                 'imagen' => 'nullable|image|mimes:jpeg,png,jpg|max:20480' // Validar imagen de perfil
 
             ]);
 
-            $user = User::find($request->id);
-            if (!$user) {
-                throw new Exception('Usuario no encontrado');
+            // La cuenta que se edita es siempre la de la sesión
+            $user = $request->user();
+            if ((int) $request->id !== (int) $user->id) {
+                return response()->json(['success' => false, 'message' => 'Solo podés editar tu propia cuenta'], 403);
+            }
+            if (User::where('email', $request->email)->whereKeyNot($user->id)->exists()) {
+                return response()->json(['success' => false, 'message' => 'Ese correo ya está en uso por otra cuenta'], 422);
             }
             $username = User::where('username', $request->username)->first();
             if ($username && $username->id != $user->id) {
@@ -330,7 +336,7 @@ class AuthController extends Controller
                     $imagenServidor->save($imagenPath, 90);
 
                     // Eliminar imagen antigua si existe
-                    if ($user->imagen) {
+                    if ($user->imagen && $user->imagen !== 'img.jpg') {
                         $oldImagePath = public_path('perfiles/' . $user->imagen);
                         if (file_exists($oldImagePath)) {
                             unlink($oldImagePath);
@@ -339,12 +345,13 @@ class AuthController extends Controller
 
                     // Actualizar el campo imagen
                     $user->imagen = $nombreImagen;
+                    $user->retrato = null; // la foto nueva todavía no tiene encuadre ni recorte
                 } catch (\Exception $e) {
                     // Si falla Intervention Image, usar método tradicional
                     $imagen->move(public_path('perfiles'), $nombreImagen);
 
                     // Eliminar imagen antigua si existe
-                    if ($user->imagen) {
+                    if ($user->imagen && $user->imagen !== 'img.jpg') {
                         $oldImagePath = public_path('perfiles/' . $user->imagen);
                         if (file_exists($oldImagePath)) {
                             unlink($oldImagePath);
@@ -352,6 +359,7 @@ class AuthController extends Controller
                     }
 
                     $user->imagen = $nombreImagen;
+                    $user->retrato = null; // la foto nueva todavía no tiene encuadre ni recorte
                 }
             }
 

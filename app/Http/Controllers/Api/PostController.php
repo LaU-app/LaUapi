@@ -7,6 +7,7 @@ use App\Models\Carrera;
 use App\Models\Post;
 use App\Models\User;
 use App\Jobs\ProcessMentionsJob;
+use App\Services\Foro\HiloPresenter;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -22,6 +23,7 @@ class PostController extends Controller
 {
     /** Columnas de posts donde busca search() (además del nombre y @usuario del autor) */
     private const SEARCHABLE_POST_COLUMNS = [
+        'materia',
         'texto',
         'titulo',
         'descripcion',
@@ -29,18 +31,23 @@ class PostController extends Controller
         'itunes_artist_name',
     ];
 
+    /** De quien comenta viajan solo sus datos públicos */
+    private const RELACIONES_FEED = ['user', 'comentarios.user:id,name,username,imagen,insignia,retrato', 'likes'];
+
     /** Máximo de palabras que se toman del término, para acotar la consulta */
     private const SEARCH_MAX_WORDS = 6;
 
     /**
      * Obtiene todos los posts para el feed de la API
      */
-    public function index()
+    public function index(Request $request)
     {
         try {
-            $posts = Post::with(['user', 'comentarios.user', 'likes'])
+            // La ruta es pública, pero con token se respeta lo que esa persona puede ver
+            $posts = Post::with(self::RELACIONES_FEED)
+                ->visiblePara($request->user('sanctum'))
                 ->withCount(['comentarios', 'likes'])
-                ->latest()
+                ->latest()->orderByDesc('posts.id')
                 ->paginate(20);
 
             $posts->getCollection()->transform(fn ($post) => $this->formatFeedPost($post));
@@ -64,22 +71,23 @@ class PostController extends Controller
 
         try {
             // Construir el query base
-            $query = Post::with(['user', 'comentarios.user', 'likes'])
+            $query = Post::with(self::RELACIONES_FEED)
+                ->visiblePara($request->user('sanctum'))
                 ->withCount(['comentarios', 'likes']);
 
             // Aplicar filtros solo si no están vacíos
             if (!empty($universidad) || !empty($carrera)) {
                 $query->whereHas('user', function ($q) use ($universidad, $carrera) {
                     if (!empty($universidad)) {
-                        $q->where('universidad_id', $universidad);
+                        $q->where('universidad_id', $universidad)->where('oculta_universidad', false);
                     }
                     if (!empty($carrera)) {
-                        $q->where('carrera_id', $carrera);
+                        $q->where('carrera_id', $carrera)->where('oculta_carrera', false);
                     }
                 });
             }
 
-            $posts = $query->latest()->paginate(20);
+            $posts = $query->latest()->orderByDesc('posts.id')->paginate(20);
 
             $posts->getCollection()->transform(fn ($post) => $this->formatFeedPost($post));
 
@@ -133,21 +141,13 @@ class PostController extends Controller
             // La ruta es pública, pero si viene el token se usa para la visibilidad
             $viewer = $request->user('sanctum');
 
-            $query = Post::with(['user', 'comentarios.user', 'likes'])
-                ->withCount(['comentarios', 'likes'])
-                ->where(function ($visible) use ($viewer) {
-                    $visible->where('posts.visibility', 'public')->orWhereNull('posts.visibility');
-
-                    if ($viewer) {
-                        $visible->orWhere('posts.user_id', $viewer->id)
-                            ->orWhere(function ($followed) use ($viewer) {
-                                $followed->where('posts.visibility', 'followers')
-                                    ->whereIn('posts.user_id', DB::table('followers')
-                                        ->where('follower_id', $viewer->id)
-                                        ->select('user_id'));
-                            });
-                    }
-                });
+            $query = Post::with(self::RELACIONES_FEED)
+                ->withCount(['comentarios', 'likes', 'utilidades'])
+                ->withExists([
+                    'utilidades as user_marco_util' => fn ($q) => $q->where('user_id', $viewer?->id ?? 0),
+                    'guardados as user_guardo' => fn ($q) => $q->where('user_id', $viewer?->id ?? 0),
+                ])
+                ->visiblePara($viewer);
 
             foreach ($words as $word) {
                 $pattern = '%' . $this->escapeLike($word) . '%';
@@ -166,10 +166,10 @@ class PostController extends Controller
             if ($universidad || $carrera) {
                 $query->whereHas('user', function ($author) use ($universidad, $carrera) {
                     if ($universidad) {
-                        $author->where('universidad_id', $universidad);
+                        $author->where('universidad_id', $universidad)->where('oculta_universidad', false);
                     }
                     if ($carrera) {
-                        $author->where('carrera_id', $carrera);
+                        $author->where('carrera_id', $carrera)->where('oculta_carrera', false);
                     }
                 });
             }
@@ -202,6 +202,10 @@ class PostController extends Controller
         try {
             $request->validate([
                 'descripcion' => 'nullable|string|max:500',
+                'materia' => 'nullable|string|max:80',
+                'visibility' => 'nullable|in:public,followers',
+                'visibilidad' => 'nullable|string|max:20', // nombre que usan las versiones anteriores de la app
+                'client_uuid' => 'nullable|uuid',
                 'tipo' => 'required|in:imagen,musica,texto,archivo',
                 'imagen' => 'required_if:tipo,imagen|image|max:20480',
                 'archivo' => 'nullable|mimes:pdf,doc,docx,zip|max:5120',
@@ -237,9 +241,22 @@ class PostController extends Controller
                 'itunes_url' => 'nullable|string|max:500',
             ]);
 
+            // Reintento o doble toque con el mismo uuid: se devuelve el post que ya existe.
+            if ($request->filled('client_uuid')) {
+                $existente = Post::where('user_id', Auth::id())->where('client_uuid', $request->client_uuid)->first();
+                if ($existente) {
+                    return $this->respuestaCreado($existente, 200);
+                }
+            }
+
             $post = new Post();
             $post->user_id = Auth::id();
             $post->tipo = $request->tipo;
+            $post->client_uuid = $request->client_uuid;
+            $post->materia = trim((string) $request->materia) ?: null;
+            // Las versiones anteriores mandaban "visibilidad" y se ignoraba: lo privado salía público.
+            $post->visibility = $request->visibility
+                ?? (in_array($request->visibilidad, ['seguidores', 'followers', 'privado', 'solo_seguidores'], true) ? 'followers' : 'public');
 
             if ($request->filled('descripcion')) {
                 $post->descripcion = $request->descripcion;
@@ -248,7 +265,7 @@ class PostController extends Controller
             // === AQUÍ ENTRA LA OPTIMIZACIÓN WEBP ===
             if ($request->hasFile('imagen')) {
                 $file = $request->file('imagen');
-                $nombreBase = time() . '_' . pathinfo($file->getClientOriginalName(), PATHINFO_FILENAME);
+                $nombreBase = time() . '_' . \Illuminate\Support\Str::random(6) . '_' . \Illuminate\Support\Str::slug(pathinfo($file->getClientOriginalName(), PATHINFO_FILENAME));
                 
                 // Nombres de archivos con extensión WebP
                 $nombreFull = $nombreBase . '_full.webp';
@@ -323,7 +340,14 @@ class PostController extends Controller
                 if ($request->filled('titulo')) $post->titulo = $request->titulo;
             }
 
-            $post->save();
+            $post->es_pregunta = str_contains(implode(' ', [$post->titulo, $post->descripcion, $post->texto]), '?');
+
+            try {
+                $post->save();
+            } catch (\Illuminate\Database\UniqueConstraintViolationException $e) {
+                // Dos envíos simultáneos con el mismo uuid: gana el primero.
+                return $this->respuestaCreado(Post::where('user_id', Auth::id())->where('client_uuid', $request->client_uuid)->firstOrFail(), 200);
+            }
 
             ProcessMentionsJob::dispatchSync(
                 Auth::id(),
@@ -336,26 +360,7 @@ class PostController extends Controller
                 $post->id
             );
 
-            // Cargar relaciones básicas para respuesta rápida (sin árbol completo aquí necesariamente)
-            $post->load(['user', 'comentarios', 'likes']);
-            $post->loadCount(['comentarios', 'likes']);
-
-            // Armar las URLs completas para la respuesta del API
-            if ($post->imagen) {
-                $post->imagen_url = url('uploads/' . $post->imagen);
-                // Si agregaste imagen_mini, mándala también en la respuesta
-                if ($post->imagen_mini) {
-                    $post->imagen_mini_url = url('uploads/' . $post->imagen_mini);
-                }
-            }
-            if ($post->archivo) $post->archivo_url = url('files/' . $post->archivo);
-            if ($post->user && $post->user->imagen) $post->user->imagen_url = url('perfiles/' . $post->user->imagen);
-
-            return response()->json([
-                'success' => true,
-                'data' => $post,
-                'message' => 'Post creado exitosamente'
-            ], 201);
+            return $this->respuestaCreado($post, 201);
         } catch (\Illuminate\Validation\ValidationException $e) {
             return response()->json([
                 'success' => false,
@@ -366,8 +371,7 @@ class PostController extends Controller
             return response()->json([
                 'success' => false,
                 'message' => 'Error al crear post',
-                'error' => $e->getMessage(),
-                'trace' => config('app.debug') ? $e->getTraceAsString() : null
+                'error' => config('app.debug') ? $e->getMessage() : null
             ], 500);
         }
     }
@@ -376,73 +380,51 @@ class PostController extends Controller
      * Obtiene un post específico con todos sus detalles
      * CORREGIDO: Ahora carga los comentarios de forma jerárquica (padres e hijos)
      */
-    public function show(Post $post)
+    public function show(Request $request, Post $post)
     {
+        $viewer = $request->user('sanctum');
+        if (! $post->canBeViewedBy($viewer)) {
+            return response()->json(['success' => false, 'message' => 'Esta publicación no está disponible.'], 404);
+        }
+
         try {
-            // 1. Cargar relaciones del post (usuario y likes), PERO NO los comentarios planos
-            $post->load(['user', 'likes.user']);
-            $post->loadCount(['comentarios', 'likes']);
+            $presenter = app(HiloPresenter::class);
+            $post = $presenter->consulta(Post::query()->whereKey($post->id), $viewer)->firstOrFail();
+            $post->load(['likes.user:id,name,username,imagen,insignia,retrato']);
+            $post->setRelation('comentarios', $presenter->arbol($post, $viewer));
 
-            // 2. Cargar manualmente los comentarios con estructura de árbol
-            // Solo traemos los comentarios RAÍZ (parent_id = null) y cargamos sus hijos (children)
-            $comentarios = $post->comentarios()
-                ->whereNull('parent_id')
-                ->with(['user', 'children.user' => function($q) {
-                    // Ordenar respuestas cronológicamente (la más vieja primero para leer el hilo)
-                    $q->orderBy('created_at', 'asc');
-                }])
-                ->orderBy('created_at', 'desc') // Comentarios nuevos primero arriba
-                ->get();
-
-            // 3. Transformar los comentarios para agregar URLs de imágenes recursivamente
-            $comentarios->transform(function ($comentario) {
-                return $this->formatCommentTree($comentario);
-            });
-
-            // 4. Asignar la colección jerárquica al objeto post
-            $post->setRelation('comentarios', $comentarios);
-
-            // 5. Transformaciones del Post principal
-            if ($post->imagen) {
-                $post->imagen_url = url('uploads/' . $post->imagen);
+            foreach (['user_has_liked', 'user_marco_util', 'user_guardo'] as $campo) {
+                $post->{$campo} = (bool) $post->{$campo};
             }
-            if ($post->imagen_mini) {
-                $post->imagen_mini_url = url('uploads/' . $post->imagen_mini);
-            }
-            if ($post->archivo) {
-                $post->archivo_url = url('files/' . $post->archivo);
-            }
-            if ($post->user && $post->user->imagen) {
-                $post->user->setAttribute('imagen_url', url('perfiles/' . $post->user->imagen));
-            }
+            if ($post->imagen) $post->imagen_url = url('uploads/' . $post->imagen);
+            if ($post->imagen_mini) $post->imagen_mini_url = url('uploads/' . $post->imagen_mini);
+            if ($post->archivo) $post->archivo_url = url('files/' . rawurlencode($post->archivo));
 
-            // Transformar likes del post
-            if ($post->likes) {
-                $post->likes->transform(function ($like) {
-                    if ($like->user && $like->user->imagen) {
-                        $like->user->setAttribute('imagen_url', url('perfiles/' . $like->user->imagen));
-                    }
-                    return $like;
-                });
-            }
-
-            return response()->json([
-                'success' => true,
-                'data' => $post
-            ]);
+            return response()->json(['success' => true, 'data' => $post]);
         } catch (\Exception $e) {
+            report($e);
+
             return response()->json([
                 'success' => false,
                 'message' => 'Error al obtener post',
-                'error' => $e->getMessage()
+                'error' => config('app.debug') ? $e->getMessage() : null,
             ], 500);
         }
     }
 
-    /**
-     * Método auxiliar privado para formatear recursivamente el árbol de comentarios
-     * Asegura que todos los niveles (padres e hijos) tengan la URL de la imagen del usuario
-     */
+    /** Hilo recién creado, con la misma forma que devuelve el feed */
+    private function respuestaCreado(Post $post, int $status)
+    {
+        $presenter = app(HiloPresenter::class);
+        $completo = $presenter->consulta(Post::query()->whereKey($post->id), Auth::user())->firstOrFail();
+
+        return response()->json([
+            'success' => true,
+            'data' => $presenter->hilo($completo) + ['comentarios' => [], 'likes' => []],
+            'message' => 'Post creado exitosamente',
+        ], $status);
+    }
+
     /**
      * Agrega las URLs completas de imágenes y archivos a un post del feed
      * (usado por index, filtropost y search)
@@ -491,65 +473,22 @@ class PostController extends Controller
         return str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $value);
     }
 
-    private function formatCommentTree($comentario)
-    {
-        // Formatear usuario del comentario actual
-        if ($comentario->user && $comentario->user->imagen) {
-            $comentario->user->imagen_url = url('perfiles/' . $comentario->user->imagen);
-        }
-
-        // Procesar hijos recursivamente si existen
-        if ($comentario->children && $comentario->children->count() > 0) {
-            $comentario->children->transform(function ($child) {
-                return $this->formatCommentTree($child);
-            });
-        }
-
-        return $comentario;
-    }
-
     /**
      * Devuelve los posts de un usuario específico
      */
-    public function userPosts($userId)
+    public function userPosts(Request $request, $userId)
     {
         try {
             $posts = Post::where('user_id', $userId)
-                ->with(['user', 'comentarios.user', 'likes.user'])
+                ->visiblePara($request->user('sanctum'))
+                ->with(['user', 'comentarios.user:id,name,username,imagen,insignia,retrato', 'likes.user:id,name,username,imagen,insignia,retrato'])
                 ->withCount(['comentarios', 'likes'])
-                ->latest()
+                ->latest()->orderByDesc('posts.id')
                 ->paginate(20);
 
-            $posts->getCollection()->transform(function ($post) {
-                if ($post->imagen) $post->imagen_url = url('uploads/' . $post->imagen);
-                if ($post->archivo) $post->archivo_url = url('files/' . $post->archivo);
-                if ($post->user && $post->user->imagen) $post->user->imagen_url = url('perfiles/' . $post->user->imagen);
-                
-                // Nota: Misma lógica simplificada que en index(). 
-                // Si el perfil de usuario requiere ver hilos, cambiar esto.
-                if ($post->comentarios) {
-                    $post->comentarios->transform(function ($comentario) {
-                        if ($comentario->user && $comentario->user->imagen) {
-                            $comentario->user->imagen_url = url('perfiles/' . $comentario->user->imagen);
-                        }
-                        return $comentario;
-                    });
-                }
-                if ($post->likes) {
-                    $post->likes->transform(function ($like) {
-                        if ($like->user && $like->user->imagen) {
-                            $like->user->imagen_url = url('perfiles/' . $like->user->imagen);
-                        }
-                        return $like;
-                    });
-                }
-                return $post;
-            });
+            $posts->getCollection()->transform(fn ($post) => $this->formatFeedPost($post));
 
-            return response()->json([
-                'success' => true,
-                'data' => $posts
-            ]);
+            return response()->json(['success' => true, 'data' => $posts]);
         } catch (\Exception $e) {
             return response()->json([
                 'success' => false,

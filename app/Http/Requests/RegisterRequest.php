@@ -29,20 +29,10 @@ class RegisterRequest extends FormRequest
             'password' => 'required|string|min:8|confirmed',
             'role' => 'required|in:aspirante,estudiante,egresado',
             'email' => 'required|email|unique:users',
-            'carrera_id' => 'required|exists:carreras,id',
-            'universidad_id' => [
-                function ($attribute, $value, $fail) {
-                    $role = $this->input('role');
-                    // Universidad es requerida solo para estudiante/egresado
-                    if (($role === 'estudiante' || $role === 'egresado') && !$value) {
-                        $fail('Debes seleccionar una universidad');
-                    }
-                    // Si hay valor, validar que existe
-                    if ($value && !Universidad::find($value)) {
-                        $fail('La universidad seleccionada no existe');
-                    }
-                }
-            ],
+            // La app ofrece "todavía no sé" a quien va a entrar pronto
+            'carrera_id' => 'nullable|required_unless:role,aspirante|exists:carreras,id',
+            // Como función no se evaluaba si el campo faltaba: un estudiante podía registrarse sin universidad
+            'universidad_id' => 'nullable|required_if:role,estudiante,egresado|exists:universidades,id',
         ];
     }
 
@@ -72,7 +62,9 @@ class RegisterRequest extends FormRequest
     public function messages(): array
     {
         return [
-            'carrera_id.required' => 'Debes seleccionar una carrera',
+            'universidad_id.required_if' => 'Debes seleccionar una universidad',
+            'universidad_id.exists' => 'La universidad seleccionada no existe',
+            'carrera_id.required_unless' => 'Debes seleccionar una carrera',
             'carrera_id.exists' => 'La carrera seleccionada no existe',
             'email.unique' => 'Este correo ya está registrado',
             'username.unique' => 'Este nombre de usuario ya está en uso',

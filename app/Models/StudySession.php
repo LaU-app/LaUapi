@@ -8,7 +8,7 @@ class StudySession extends Model
 {
     protected $guarded = ['id'];
 
-    protected $casts = ['started_at' => 'immutable_datetime', 'ended_at' => 'immutable_datetime', 'target_seconds' => 'integer', 'duration_seconds' => 'integer'];
+    protected $casts = ['started_at' => 'immutable_datetime', 'ended_at' => 'immutable_datetime', 'ends_at' => 'immutable_datetime', 'target_seconds' => 'integer', 'duration_seconds' => 'integer'];
 
     public function user()
     {

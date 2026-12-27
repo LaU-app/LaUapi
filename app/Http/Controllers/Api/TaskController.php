@@ -34,16 +34,21 @@ class TaskController extends Controller
     public function index(Request $request)
     {
         $data = $request->validate([
-            'status' => ['sometimes', Rule::in(['pending', 'in_progress', 'completed', 'cancelled'])],
+            'status' => ['sometimes', Rule::in(['open', 'closed', 'pending', 'in_progress', 'completed', 'cancelled'])],
             'priority' => ['sometimes', Rule::in(['low', 'medium', 'high'])],
             'search' => 'sometimes|string|max:255',
-            'sort_by' => ['sometimes', Rule::in(['created_at', 'due_date', 'priority', 'title'])],
+            'sort_by' => ['sometimes', Rule::in(['agenda', 'created_at', 'due_date', 'priority', 'title'])],
             'sort_order' => ['sometimes', Rule::in(['asc', 'desc'])],
             'overdue' => 'sometimes|in:true,false,1,0',
             'page' => 'sometimes|integer|min:1',
         ]);
 
         $query = $request->user()->tasks()->withProgress();
+
+        if (in_array($data['status'] ?? null, ['open', 'closed'], true)) {
+            $query->whereIn('status', $data['status'] === 'open' ? ['pending', 'in_progress'] : ['completed', 'cancelled']);
+            unset($data['status']);
+        }
 
         foreach (['status', 'priority'] as $field) {
             if (isset($data[$field])) {
@@ -63,7 +68,15 @@ class TaskController extends Controller
         $sortBy = $data['sort_by'] ?? 'created_at';
         $sortOrder = $data['sort_order'] ?? 'desc';
 
-        if ($sortBy === 'priority') {
+        if ($sortBy === 'agenda') {
+            // Lo abierto primero, por fecha y prioridad (sin fecha al final); después lo cerrado, lo último arriba
+            $query->orderByRaw("CASE WHEN status IN ('completed', 'cancelled') THEN 1 ELSE 0 END")
+                ->orderByDesc('completed_at')
+                ->orderByRaw('CASE WHEN due_date IS NULL THEN 1 ELSE 0 END')
+                ->orderBy('due_date')
+                ->orderByRaw("CASE priority WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END")
+                ->orderByDesc('created_at');
+        } elseif ($sortBy === 'priority') {
             $query->orderByRaw(
                 "CASE priority WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END {$sortOrder}"
             );

@@ -11,6 +11,12 @@ class Post extends Model
     /** @use HasFactory<\Database\Factories\PostFactory> */
     use HasFactory;
 
+    protected $casts = [
+        'es_pregunta' => 'boolean',
+    ];
+
+    protected $hidden = ['client_uuid'];
+
     protected $fillable = [
         'titulo',
         'descripcion',
@@ -20,6 +26,9 @@ class Post extends Model
         'archivo_nombre_original',
         'user_id',
         'tipo',
+        'materia',
+        'es_pregunta',
+        'client_uuid',
         'visibility',
         // Campos iTunes (para búsquedas principales)
         'itunes_track_id',
@@ -53,7 +62,7 @@ class Post extends Model
     public function user()
     {
         // Debe incluir también el campo 'imagen' para mostrar la foto de perfil
-        return $this->belongsTo(User::class)->select(['id', 'name', 'username', 'imagen', 'insignia']); //te odio pinche models
+        return $this->belongsTo(User::class)->select(['id', 'name', 'username', 'imagen', 'insignia', 'retrato']); //te odio pinche models
     }
 
     public function comentarios()
@@ -64,6 +73,33 @@ class Post extends Model
     public function likes()
     {
         return $this->hasMany(Like::class);
+    }
+
+    /** Marcas "Me sirve" (independientes de los likes) */
+    public function utilidades()
+    {
+        return $this->hasMany(Utilidad::class);
+    }
+
+    public function guardados()
+    {
+        return $this->hasMany(Guardado::class);
+    }
+
+    /**
+     * Única regla de visibilidad del foro: públicos (o sin valor, posts antiguos), los propios y los
+     * "solo seguidores" de las personas que sigue quien pregunta.
+     */
+    public function scopeVisiblePara($query, ?User $viewer)
+    {
+        return $query->where(function ($q) use ($viewer) {
+            $q->where('posts.visibility', 'public')->orWhereNull('posts.visibility');
+            if ($viewer) {
+                $q->orWhere('posts.user_id', $viewer->id)
+                    ->orWhere(fn ($q) => $q->where('posts.visibility', 'followers')
+                        ->whereIn('posts.user_id', fn ($s) => $s->select('user_id')->from('followers')->where('follower_id', $viewer->id)));
+            }
+        });
     }
 
     public function checkLike(User $user)
@@ -233,27 +269,7 @@ class Post extends Model
      */
     public function canBeViewedBy($user = null)
     {
-        // Si es pública, cualquiera puede verla
-        if ($this->isPublic()) {
-            return true;
-        }
-
-        // Si no hay usuario (no autenticado), solo pueden ver las públicas
-        if (!$user) {
-            return false;
-        }
-
-        // El dueño siempre puede ver sus propias publicaciones
-        if ($this->user_id === $user->id) {
-            return true;
-        }
-
-        // Si es solo para seguidores, verificar si el usuario sigue al autor
-        if ($this->isForFollowersOnly()) {
-            return $user->following->contains('id', $this->user_id);
-        }
-
-        return false;
+        return static::query()->whereKey($this->getKey())->visiblePara($user)->exists();
     }
 
     /**

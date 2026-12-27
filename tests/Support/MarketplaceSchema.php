@@ -14,6 +14,7 @@ final class MarketplaceSchema
             '2025_11_08_123142_add_dominio_to_universidades_table.php', '2026_03_11_202451_add_siglas_and_color_to_universidades_table.php',
             '2026_09_26_000001_create_marketplace_tables.php',
             '2026_11_10_000002_add_campus_geo_to_universidades_and_products.php',
+            '2026_12_27_000001_create_product_favorites_table.php',
         ] as $migration) {
             (require database_path('migrations/'.$migration))->up();
         }

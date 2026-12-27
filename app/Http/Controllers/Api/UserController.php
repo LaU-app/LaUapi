@@ -57,27 +57,34 @@ class UserController extends Controller
     {
         try {
             $query = User::with(['universidad', 'carrera'])
-                ->select(['id', 'name', 'username', 'imagen', 'insignia', 'universidad_id', 'carrera_id'])
+                ->select(['id', 'name', 'username', 'imagen', 'insignia', 'retrato', 'universidad_id', 'carrera_id', 'oculta_carrera', 'oculta_universidad'])
                 ->withCount('followers')
                 ->withExists([
                     'followers as is_following' => fn ($q) => $q->where('follower_id', Auth::id()),
                 ]);
 
             if ($request->has('search') && !empty($request->search)) {
-                $searchTerm = '%'.$request->search.'%';
-
-                $query->where(function ($q) use ($searchTerm) {
-                    $q->where('name', 'LIKE', $searchTerm)
-                        ->orWhere('username', 'LIKE', $searchTerm);
-                });
+                // Cada palabra debe aparecer en el nombre, el usuario, la carrera o la universidad visibles
+                foreach (array_slice(preg_split('/\s+/u', trim((string) $request->search), -1, PREG_SPLIT_NO_EMPTY), 0, 5) as $palabra) {
+                    $termino = '%'.str_replace(['!', '%', '_'], ['!!', '!%', '!_'], ltrim($palabra, '@')).'%';
+                    $query->where(function ($q) use ($termino) {
+                        $q->whereRaw("name LIKE ? ESCAPE '!'", [$termino])
+                            ->orWhereRaw("username LIKE ? ESCAPE '!'", [$termino])
+                            ->orWhere(fn ($q) => $q->where('oculta_carrera', false)->whereHas('carrera', fn ($c) => $c->whereRaw("nombre LIKE ? ESCAPE '!'", [$termino])))
+                            ->orWhere(fn ($q) => $q->where('oculta_universidad', false)->whereHas('universidad', fn ($u) => $u->whereRaw("nombre LIKE ? ESCAPE '!'", [$termino])));
+                    });
+                }
+                // Primero quien empieza con lo buscado
+                $inicio = str_replace(['!', '%', '_'], ['!!', '!%', '!_'], ltrim(trim((string) $request->search), '@')).'%';
+                $query->orderByRaw("CASE WHEN username LIKE ? ESCAPE '!' OR name LIKE ? ESCAPE '!' THEN 0 ELSE 1 END", [$inicio, $inicio]);
             }
 
             if ($request->has('universidad_id') && !empty($request->universidad_id)) {
-                $query->where('universidad_id', $request->universidad_id);
+                $query->where('universidad_id', $request->universidad_id)->where('oculta_universidad', false);
             }
 
             if ($request->has('carrera_id') && !empty($request->carrera_id)) {
-                $query->where('carrera_id', $request->carrera_id);
+                $query->where('carrera_id', $request->carrera_id)->where('oculta_carrera', false);
             }
 
             if ($request->has('order') && !empty($request->order)) {
@@ -106,7 +113,7 @@ class UserController extends Controller
                     $user->imagen_url = url('perfiles/'.$user->imagen);
                 }
 
-                return $user;
+                return $user->paraMostrarA(Auth::user());
             });
 
             return response()->json([
@@ -127,12 +134,13 @@ class UserController extends Controller
         try {
             $user = User::with(['universidad', 'carrera'])
                 ->where('username', $usuario_username)
-                ->select(['id', 'name', 'username', 'imagen', 'insignia', 'universidad_id', 'carrera_id'])
+                ->select(['id', 'name', 'username', 'imagen', 'insignia', 'retrato', 'universidad_id', 'carrera_id', 'oculta_carrera', 'oculta_universidad'])
                 ->firstOrFail();
 
             if ($user->imagen) {
                 $user->imagen_url = url('perfiles/'.$user->imagen);
             }
+            $user->paraMostrarA(Auth::user());
 
             return response()->json([
                 'success' => true,
@@ -153,7 +161,7 @@ class UserController extends Controller
             $user->load(['universidad', 'carrera']);
 
             $user->load(['posts' => function ($query) {
-                $query->with(['comentarios', 'likes'])->latest();
+                $query->visiblePara(Auth::user())->with(['comentarios', 'likes'])->latest()->limit(20);
             }]);
 
             $user->loadCount(['posts', 'followers', 'following']);
@@ -161,6 +169,7 @@ class UserController extends Controller
             if ($user->imagen) {
                 $user->imagen_url = url('perfiles/'.$user->imagen);
             }
+            $user->paraMostrarA(Auth::user());
 
             return response()->json([
                 'success' => true,
@@ -183,7 +192,7 @@ class UserController extends Controller
             $users = User::with(['universidad', 'carrera'])
                 ->where('name', 'like', "%{$query}%")
                 ->orWhere('username', 'like', "%{$query}%")
-                ->select(['id', 'name', 'username', 'imagen', 'insignia', 'universidad_id', 'carrera_id'])
+                ->select(['id', 'name', 'username', 'imagen', 'insignia', 'retrato', 'universidad_id', 'carrera_id', 'oculta_carrera', 'oculta_universidad'])
                 ->take(10)
                 ->get();
 
@@ -192,7 +201,7 @@ class UserController extends Controller
                     $user->imagen_url = url('perfiles/'.$user->imagen);
                 }
 
-                return $user;
+                return $user->paraMostrarA(Auth::user());
             });
 
             return response()->json([
@@ -223,9 +232,10 @@ class UserController extends Controller
             }
 
             $posts = Post::where('user_id', $user->id)
-                ->with(['user', 'comentarios.user', 'likes'])
-                ->withCount(['comentarios', 'likes'])
-                ->latest()
+                ->visiblePara(Auth::user())
+                ->with(['user', 'comentarios.user:id,name,username,imagen,insignia,retrato', 'likes'])
+                ->withCount(['comentarios', 'likes', 'utilidades'])
+                ->latest()->orderByDesc('posts.id')
                 ->paginate(20);
 
             $posts->getCollection()->transform(function ($post) {
@@ -291,8 +301,10 @@ class UserController extends Controller
 
             $user->loadCount(['posts', 'followers', 'following']);
 
-            $totalLikes = $user->posts()->withCount('likes')->get()->sum('likes_count');
-            $totalComments = $user->posts()->withCount('comentarios')->get()->sum('comentarios_count');
+            $propios = fn ($q) => $q->select('id')->from('posts')->where('user_id', $user->id);
+            $totalLikes = \App\Models\Like::whereIn('post_id', $propios)->count();
+            $totalComments = \App\Models\Comentario::whereIn('post_id', $propios)->count();
+            $user->paraMostrarA(Auth::user());
 
             $isFollowing = false;
             if (Auth::check() && Auth::id() !== $user->id) {

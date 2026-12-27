@@ -30,6 +30,8 @@ class Notification extends Model
     const TYPE_LIKE = 'like';
     const TYPE_COMMENT = 'comment';
     const TYPE_MENTION = 'mention';
+    const TYPE_UTILIDAD = 'utilidad';
+    const TYPE_MESA = 'mesa';
 
     // Relaciones
     public function user()
@@ -90,6 +92,10 @@ class Notification extends Model
                 return 'comentó tu publicación';
             case self::TYPE_MENTION:
                 return 'te mencionó';
+            case 'reply_comment':
+                return 'respondió tu comentario';
+            case self::TYPE_UTILIDAD:
+                return empty($this->data['comentario_id']) ? 'marcó «Me sirve» en tu publicación' : 'marcó «Me sirve» en tu respuesta';
             default:
                 return 'interactuó contigo';
         }

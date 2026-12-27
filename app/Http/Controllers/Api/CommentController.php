@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Post;
 use App\Models\Comentario;
 use App\Jobs\ProcessMentionsJob;
+use App\Services\Foro\HiloPresenter;
 use App\Services\NotificationService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -33,31 +34,9 @@ class CommentController extends Controller
      */
     public function index(Post $post)
     {
-        try {
-            // Cargo los comentarios con sus usuarios y respuestas
-            // Solo traigo comentarios de nivel superior (sin parent_id)
-            $comentarios = $post->comentarios()
-                ->whereNull('parent_id')
-                ->with(['user', 'children.user'])
-                ->orderBy('created_at', 'desc')
-                ->get();
+        abort_unless($post->canBeViewedBy(Auth::user()), 404, 'Esta publicación no está disponible.');
 
-            // Transformo para agregar URLs de imágenes de perfil
-            $comentarios->transform(function ($comentario) {
-                return $this->transformComment($comentario);
-            });
-
-            return response()->json([
-                'success' => true,
-                'data' => $comentarios
-            ]);
-        } catch (\Exception $e) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Error al obtener comentarios',
-                'error' => $e->getMessage()
-            ], 500);
-        }
+        return response()->json(['success' => true, 'data' => app(HiloPresenter::class)->arbol($post, Auth::user())]);
     }
 
     /**
@@ -66,13 +45,24 @@ class CommentController extends Controller
      */
     public function store(Request $request, Post $post)
     {
+        abort_unless($post->canBeViewedBy(Auth::user()), 404, 'Esta publicación no está disponible.');
+
         try {
             // Valido los datos del comentario
             $request->validate([
-                'comentario' => 'required|string|max:500',
+                'comentario' => 'required|string|max:' . config('foro.comentario_max'),
                 'parent_id' => 'nullable|integer|exists:comentarios,id',
-                'gif_url' => 'nullable|string|url|max:500'
+                'gif_url' => 'nullable|string|url|max:500',
+                'client_uuid' => 'nullable|uuid',
             ]);
+
+            // Reintento con el mismo uuid: se devuelve la respuesta ya guardada
+            if ($request->filled('client_uuid')) {
+                $existente = Comentario::where('user_id', Auth::id())->where('client_uuid', $request->client_uuid)->first();
+                if ($existente) {
+                    return response()->json(['success' => true, 'data' => $this->transformComment($existente->load(['user', 'children'])), 'message' => 'Comentario creado exitosamente']);
+                }
+            }
 
             $parentId = $request->input('parent_id', null);
             $parent = null;
@@ -118,7 +108,8 @@ class CommentController extends Controller
                 'parent_id' => $parentId,
                 'depth' => $depth,
                 'reply_count' => 0,
-                'gif_url' => $request->gif_url
+                'gif_url' => $request->gif_url,
+                'client_uuid' => $request->client_uuid,
             ]);
 
             // Si es una respuesta, incremento el contador del padre
@@ -200,6 +191,8 @@ class CommentController extends Controller
      */
     public function show(Comentario $comentario)
     {
+        abort_unless($comentario->post?->canBeViewedBy(Auth::user()), 404, 'Esta publicación no está disponible.');
+
         try {
             // Cargo el usuario y todas las respuestas con sus usuarios
             $comentario->load(['user', 'children.user', 'children.children.user']);
@@ -283,7 +276,7 @@ class CommentController extends Controller
 
             // Valido los datos
             $request->validate([
-                'comentario' => 'required|string|max:500',
+                'comentario' => 'required|string|max:' . config('foro.comentario_max'),
                 'gif_url' => 'nullable|string|url|max:500'
             ]);
 
@@ -322,6 +315,8 @@ class CommentController extends Controller
      */
     public function replies(Comentario $comentario)
     {
+        abort_unless($comentario->post?->canBeViewedBy(Auth::user()), 404, 'Esta publicación no está disponible.');
+
         try {
             // Cargo todas las respuestas del comentario
             $replies = $comentario->children()
@@ -353,6 +348,10 @@ class CommentController extends Controller
      */
     private function transformComment($comentario)
     {
+        $comentario->user?->paraMostrarA(null);
+        $comentario->loadCount('utilidades');
+        $comentario->user_marco_util = $comentario->utilidades()->where('user_id', Auth::id())->exists();
+
         // Agrego la imagen de perfil del usuario del comentario
         if ($comentario->user && $comentario->user->imagen) {
             $comentario->user->imagen_url = url('perfiles/' . $comentario->user->imagen);
