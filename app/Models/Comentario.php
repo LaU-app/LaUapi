@@ -19,7 +19,16 @@ class Comentario extends Model
         'parent_id',
         'depth',
         'reply_count',
+        'client_uuid',
     ];
+
+    protected $hidden = ['client_uuid'];
+
+    /** Marcas "Me sirve" de esta respuesta */
+    public function utilidades()
+    {
+        return $this->hasMany(Utilidad::class);
+    }
 
     // para traer los datos del usuario y del post de quien es el comentario
     public function user()

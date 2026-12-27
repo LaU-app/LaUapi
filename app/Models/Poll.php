@@ -14,7 +14,10 @@ class Poll extends Model
         'question',
         'visibility',
         'expires_at',
+        'client_uuid',
     ];
+
+    protected $hidden = ['client_uuid'];
 
     protected $casts = [
         'expires_at' => 'datetime',
@@ -22,7 +25,7 @@ class Poll extends Model
 
     public function user()
     {
-        return $this->belongsTo(User::class)->select(['id', 'name', 'username', 'imagen', 'insignia']);
+        return $this->belongsTo(User::class)->select(['id', 'name', 'username', 'imagen', 'insignia', 'retrato']);
     }
 
     public function options()
@@ -53,7 +56,7 @@ class Poll extends Model
             return 'Cerrada';
         }
 
-        $diff = $this->expires_at->diffInSeconds(now());
+        $diff = $this->expires_at->diffInSeconds(now(), true);
 
         if ($diff < 60) {
             return 'Expira en segundos';

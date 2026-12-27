@@ -15,6 +15,7 @@ use App\Http\Controllers\Api\ReporteController;
 use App\Http\Controllers\Api\AppUpdateController;
 use App\Http\Controllers\Api\PollController;
 use App\Http\Controllers\Api\PollVoteController;
+use App\Http\Controllers\Api\Marketplace\FavoriteController;
 use App\Http\Controllers\Api\Marketplace\OrderController;
 use App\Http\Controllers\Api\Marketplace\MerchantVerificationController;
 use App\Http\Controllers\Api\Marketplace\PayPalCheckoutController;
@@ -43,11 +44,20 @@ Route::post('/auth/register', [AuthController::class, 'register']);
 Route::post('/auth/social-login', [AuthController::class, 'socialLogin']);
 Route::post('/auth/check-username', [AuthController::class, 'checkUsername']);
 Route::post('/auth/check-email', [AuthController::class, 'checkEmail']);
+Route::post('/auth/recuperar', [\App\Http\Controllers\Api\RecuperacionController::class, 'solicitar'])->middleware('throttle:5,1');
+Route::post('/auth/restablecer', [\App\Http\Controllers\Api\RecuperacionController::class, 'restablecer'])->middleware('throttle:10,1');
 
 // Universidades y Carreras (públicas para el formulario de registro)
 Route::get('/universidades', [UniversidadController::class, 'index']);
 Route::get('/universidades/{universidadId}/carreras', [UniversidadController::class, 'getCarreras']);
 Route::get('/carreras', [UniversidadController::class, 'getAllCarreras']);
+
+// Foro: feed por cursor, hilos nuevos y contexto (públicos; con token se respeta la visibilidad de esa persona)
+Route::controller(\App\Http\Controllers\Api\Foro\FeedController::class)->group(function () {
+    Route::get('/feed', 'index');
+    Route::get('/feed/novedades', 'novedades');
+    Route::get('/foro/contexto', 'contexto');
+});
 
 // Posts públicos (solo lectura)
 Route::get('/posts', [PostController::class, 'index']);
@@ -63,7 +73,9 @@ Route::get('/polls/{poll}', [PollController::class, 'show']);
 Route::prefix('marketplace')->group(function () {
     Route::get('/categories', [ProductCategoryController::class, 'index']);
     Route::get('/products', [ProductController::class, 'index']);
+    Route::get('/products/facets', [ProductController::class, 'facets']);
     Route::get('/products/{product}', [ProductController::class, 'show'])->whereNumber('product');
+    Route::get('/products/{product}/related', [ProductController::class, 'related'])->whereNumber('product');
     Route::get('/stores/{store:slug}', [StoreController::class, 'show']);
     Route::get('/verified-stores', [VerifiedStoreController::class, 'index']);
 });
@@ -130,6 +142,25 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('sessions', 'history');
         Route::get('stats', 'stats');
         Route::get('leaderboard', 'leaderboard');
+        Route::get('calendar', 'calendar');
+        Route::get('now', 'now');
+    });
+
+    // Mesas: estudiar con amigos en tiempo real
+    Route::prefix('mesas')->controller(\App\Http\Controllers\Api\MesaController::class)->group(function () {
+        Route::get('/', 'index');
+        Route::post('/', 'store')->middleware('throttle:20,1');
+        Route::get('/{mesa}', 'show')->middleware('throttle:60,1');
+        Route::patch('/{mesa}', 'update');
+        Route::post('/{mesa}/sentarse', 'sentarse')->middleware('throttle:30,1');
+        Route::post('/{mesa}/levantarse', 'levantarse');
+        Route::post('/{mesa}/arrancar', 'arrancar');
+        Route::post('/{mesa}/detener', 'detener');
+        Route::post('/{mesa}/pausa', 'pausa');
+        Route::post('/{mesa}/latido', 'latido');
+        Route::post('/{mesa}/gesto', 'gesto')->middleware('throttle:40,1');
+        Route::get('/{mesa}/amigos', 'amigos');
+        Route::post('/{mesa}/invitar', 'invitar')->middleware('throttle:10,1');
     });
 
     Route::prefix('marketplace')->group(function () {
@@ -148,6 +179,12 @@ Route::middleware('auth:sanctum')->group(function () {
 
         Route::post('/store', [StoreController::class, 'store']);
         Route::match(['put', 'patch'], '/store', [StoreController::class, 'update']);
+
+        // Favoritos: privados y guardados en la cuenta.
+        Route::put('/products/{product}/favorite', [FavoriteController::class, 'store'])->whereNumber('product');
+        Route::delete('/products/{product}/favorite', [FavoriteController::class, 'destroy'])->whereNumber('product');
+        Route::get('/my/favorites', [FavoriteController::class, 'index']);
+        Route::get('/my/favorites/ids', [FavoriteController::class, 'ids']);
 
         Route::get('/my/products', [ProductController::class, 'mine']);
         Route::get('/my/orders', [OrderController::class, 'purchases']);
@@ -218,6 +255,42 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/posts/{post}/likes', [LikeController::class, 'index']); // Listar usuarios que dieron like
     Route::get('/posts/{post}/like/check', [LikeController::class, 'check']); // Verificar si el usuario dio like
 
+    // "Me sirve": explícito, reversible e idempotente (PUT marca, DELETE quita). No reemplaza a los likes.
+    Route::controller(\App\Http\Controllers\Api\Foro\UtilidadController::class)->middleware('throttle:120,1')->group(function () {
+        Route::put('/posts/{post}/utilidad', 'marcarPost');
+        Route::delete('/posts/{post}/utilidad', 'quitarPost');
+        Route::put('/comments/{comentario}/utilidad', 'marcarComentario');
+        Route::delete('/comments/{comentario}/utilidad', 'quitarComentario');
+    });
+
+    // Guardados (privados)
+    Route::get('/guardados', [\App\Http\Controllers\Api\Foro\GuardadoController::class, 'index']);
+    Route::put('/posts/{post}/guardado', [\App\Http\Controllers\Api\Foro\GuardadoController::class, 'store']);
+    Route::delete('/posts/{post}/guardado', [\App\Http\Controllers\Api\Foro\GuardadoController::class, 'destroy']);
+
+    // Portada del inicio: depende de quién mira (visibilidad, campus y anuncios vistos)
+    Route::get('/foro/portada', \App\Http\Controllers\Api\Foro\PortadaController::class);
+
+    // Stickers para decorar el perfil
+    Route::controller(\App\Http\Controllers\Api\Foro\StickerController::class)->prefix('stickers')->group(function () {
+        Route::get('/', 'index');
+        Route::post('/', 'store')->middleware('throttle:20,1');
+        Route::get('/giphy', 'giphy')->middleware('throttle:40,1');
+        Route::delete('/{clave}', 'destroy');
+    });
+
+    // Ficha de estudiante
+    Route::controller(\App\Http\Controllers\Api\Foro\PerfilController::class)->prefix('perfil')->group(function () {
+        Route::patch('/', 'update');
+        Route::post('/retrato', 'retrato')->middleware('throttle:20,1');
+        Route::delete('/retrato/recorte', 'deshacerRetrato');
+        Route::put('/retrato/avatar', 'avatar')->middleware('throttle:30,1');
+        Route::put('/rincon', 'rincon')->middleware('throttle:40,1');
+        Route::get('/{usuario}', 'show');
+        Route::get('/{usuario}/hilos', 'hilos');
+        Route::get('/{usuario}/respuestas', 'respuestas');
+    });
+
     // Usuarios
     Route::get('/users', [UserController::class, 'index']);
     Route::get('/users/search', [UserController::class, 'search']);
@@ -243,8 +316,8 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/notifications/type', [NotificationController::class, 'byType']); // Filtrar por tipo
     Route::post('/notifications/{notification}/read', [NotificationController::class, 'markAsRead']); // Marcar una como leída
     Route::post('/notifications/read-all', [NotificationController::class, 'markAllAsRead']); // Marcar todas como leídas
+    Route::delete('/notifications/clear-read', [NotificationController::class, 'clearRead']); // Limpiar leídas (antes de {notification}, que se la quedaba)
     Route::delete('/notifications/{notification}', [NotificationController::class, 'destroy']); // Eliminar una notificación
-    Route::delete('/notifications/clear-read', [NotificationController::class, 'clearRead']); // Limpiar leídas
 
     // Push Notifications - Registro de tokens de dispositivo
     Route::post('/notifications/register-device', [NotificationController::class, 'registerDevice']); // Registrar token FCM

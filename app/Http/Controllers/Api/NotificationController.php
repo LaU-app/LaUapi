@@ -50,6 +50,7 @@ class NotificationController extends Controller
                         'username' => $notification->fromUser->username,
                         'imagen' => $notification->fromUser->imagen,
                         'insignia' => $notification->fromUser->insignia ?? null,
+                        'retrato' => $notification->fromUser->retrato ?? null,
                     ];
 
                     // Agrego URL de imagen del usuario si tiene
@@ -130,6 +131,7 @@ class NotificationController extends Controller
                         'username' => $notification->fromUser->username,
                         'imagen' => $notification->fromUser->imagen,
                         'insignia' => $notification->fromUser->insignia ?? null,
+                        'retrato' => $notification->fromUser->retrato ?? null,
                     ];
 
                     if ($notification->fromUser->imagen) {
@@ -342,12 +344,12 @@ class NotificationController extends Controller
     {
         try {
             $request->validate([
-                'type' => 'required|in:like,comment,follow,mention'
+                'type' => 'required|in:like,comment,follow,mention,utilidad,reply_comment,respuestas'
             ]);
 
             // Obtengo notificaciones del tipo especificado
             $notifications = Notification::where('user_id', Auth::id())
-                ->where('type', $request->type)
+                ->whereIn('type', $request->type === 'respuestas' ? ['comment', 'reply_comment'] : [$request->type])
                 ->with(['fromUser', 'post'])
                 ->orderBy('created_at', 'desc')
                 ->paginate(20);
@@ -362,6 +364,7 @@ class NotificationController extends Controller
                         'username' => $notification->fromUser->username,
                         'imagen' => $notification->fromUser->imagen,
                         'insignia' => $notification->fromUser->insignia ?? null,
+                        'retrato' => $notification->fromUser->retrato ?? null,
                     ];
 
                     if ($notification->fromUser->imagen) {

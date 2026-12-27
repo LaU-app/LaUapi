@@ -36,6 +36,7 @@ class User extends Authenticatable
     protected $hidden = [
         'password',
         'remember_token',
+        'imagen_original',
     ];
 
     protected $appends = [
@@ -50,6 +51,12 @@ class User extends Authenticatable
             'last_activity' => 'datetime',
             'last_seen' => 'datetime',
             'is_online' => 'boolean',
+            'intereses' => 'array',
+            'piezas' => 'array',
+            'retrato' => 'array',
+            'rincon' => 'array',
+            'oculta_carrera' => 'boolean',
+            'oculta_universidad' => 'boolean',
         ];
     }
 
@@ -224,5 +231,29 @@ class User extends Authenticatable
     public function sales()
     {
         return $this->hasMany(Order::class, 'seller_id');
+    }
+
+    /** Datos de cuenta que nadie más debe recibir en una respuesta de la API. */
+    private const PRIVADOS = [
+        'email', 'email_verified_at', 'gender', 'dark_mode', 'messenger_color', 'avatar', 'updated_at',
+        'oculta_carrera', 'oculta_universidad', 'intereses',
+    ];
+
+    /** Oculta lo privado cuando quien mira no es la propia persona (correo, carrera o universidad ocultas). */
+    public function paraMostrarA(?User $viewer): static
+    {
+        if ($viewer && $viewer->id === $this->id) {
+            return $this;
+        }
+        if ($this->oculta_carrera) {
+            $this->setRelation('carrera', null);
+            $this->makeHidden('carrera_id');
+        }
+        if ($this->oculta_universidad) {
+            $this->setRelation('universidad', null);
+            $this->makeHidden('universidad_id');
+        }
+
+        return $this->makeHidden(self::PRIVADOS);
     }
 }

@@ -10,6 +10,8 @@ use App\Models\ChFavorite;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Str;
 use Chatify\Facades\ChatifyMessenger as Chatify;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Pusher\Pusher;
 use App\Http\Controllers\Api\NotificationController;
 
@@ -21,72 +23,123 @@ class ChatApiController extends Controller
         $user = Auth::user();
         if (!$user) return response()->json([], 401);
 
-        $users = User::where('id', '!=', $user->id)
-            ->get()
-            ->map(function ($contact) use ($user) {
-                // Último mensaje
-                $lastMessage = ChMessage::where(function ($q) use ($user, $contact) {
-                    $q->where('from_id', $user->id)->where('to_id', $contact->id);
-                })->orWhere(function ($q) use ($user, $contact) {
-                    $q->where('from_id', $contact->id)->where('to_id', $user->id);
-                })->orderBy('created_at', 'desc')->first();
+        // Un resumen por conversación en una sola consulta. Antes eran dos consultas por cada cuenta registrada.
+        $resumen = DB::query()->fromSub(
+            ChMessage::query()->toBase()
+                ->where('from_id', $user->id)->orWhere('to_id', $user->id)
+                ->selectRaw('CASE WHEN from_id = ? THEN to_id ELSE from_id END AS contacto, created_at, CASE WHEN to_id = ? AND from_id <> ? AND seen = 0 THEN 1 ELSE 0 END AS nuevo', [$user->id, $user->id, $user->id]),
+            'm'
+        )->selectRaw('contacto, MAX(created_at) AS ultimo, SUM(nuevo) AS nuevos')
+            ->groupBy('contacto')->orderByDesc('ultimo')->limit(200)->get();
 
-                $unreadCount = ChMessage::where('from_id', $contact->id)
-                    ->where('to_id', $user->id)
-                    ->where('seen', 0)->count();
+        $personas = User::whereIn('id', $resumen->pluck('contacto'))->get()->keyBy('id');
+        $ultimos = ChMessage::query()
+            ->where(function ($q) use ($resumen, $user) {
+                $q->whereRaw('1 = 0');
+                foreach ($resumen as $r) {
+                    $q->orWhere(fn ($q) => $q->where('created_at', $r->ultimo)->where(fn ($q) => $q
+                        ->where(fn ($q) => $q->where('from_id', $user->id)->where('to_id', $r->contacto))
+                        ->orWhere(fn ($q) => $q->where('from_id', $r->contacto)->where('to_id', $user->id))));
+                }
+            })->get()->keyBy(fn ($m) => (int) $m->from_id === $user->id ? (int) $m->to_id : (int) $m->from_id);
 
-                // Construir URL completa para el avatar usando la estructura real de la app
-                $avatarUrl = $contact->imagen
-                    ? url('perfiles/' . $contact->imagen)
-                    : null;
+        return response()->json($resumen->filter(fn ($r) => $personas->has($r->contacto) && $ultimos->has((int) $r->contacto))->map(function ($r) use ($personas, $ultimos, $user) {
+            $contacto = $personas[$r->contacto];
+            $mensaje = $ultimos[(int) $r->contacto];
 
-                return [
-                    'id' => $contact->id,
-                    'name' => $contact->name ?? $contact->username,
-                    'username' => $contact->username, // Para redirección
-                    'imagen_url' => $avatarUrl,
-                    'last_message' => $lastMessage ? ($lastMessage->attachment ? '📎 Archivo' : $lastMessage->body) : null,
-                    'last_message_time' => $lastMessage ? $lastMessage->created_at->diffForHumans() : null,
-                    'last_message_date' => $lastMessage ? $lastMessage->created_at : null,
-                    'unread_count' => $unreadCount,
-                    'is_online' => $contact->active_status
-                ];
-            });
-
-        $contacts = $users->filter(fn($u) => $u['last_message'] !== null)->values();
-        return response()->json($contacts->sortByDesc('last_message_date')->values());
+            return [
+                'id' => $contacto->id,
+                'name' => $contacto->name ?? $contacto->username,
+                'username' => $contacto->username, // Para redirección
+                'imagen_url' => $contacto->imagen ? url('perfiles/' . $contacto->imagen) : null,
+                'retrato' => $contacto->retrato,
+                'last_message' => $mensaje->attachment ? '📎 Archivo' : $mensaje->body,
+                'last_message_mine' => (int) $mensaje->from_id === $user->id,
+                'last_message_seen' => (bool) $mensaje->seen,
+                'last_message_time' => $mensaje->created_at->diffForHumans(),
+                'last_message_date' => $mensaje->created_at,
+                'unread_count' => (int) $r->nuevos,
+                'is_online' => $contacto->isOnline(),
+            ];
+        })->values());
     }
 
     // 2. OBTENER MENSAJES (Rutas Relativas)
     public function fetchMessagesJSON(Request $request)
     {
-        $auth_id = Auth::id();
-        $user_id = $request->id;
+        $request->validate(['id' => 'required|integer', 'limit' => 'nullable|integer|min:1|max:100', 'before' => 'nullable|uuid']);
+        $consulta = $this->conversacion(Auth::id(), (int) $request->id);
 
-        $messages = ChMessage::where(function ($q) use ($auth_id, $user_id) {
-            $q->where('from_id', $auth_id)->where('to_id', $user_id);
-        })->orWhere(function ($q) use ($auth_id, $user_id) {
-            $q->where('from_id', $user_id)->where('to_id', $auth_id);
-        })->orderBy('created_at', 'asc')->get()->map(function ($msg) {
-            // Procesar adjuntos
-            if ($msg->attachment) {
-                $att = json_decode($msg->attachment);
-                if (is_object($att)) {
-                    // DEVOLVER RUTA RELATIVA
-                    $msg->attachment_url = '/storage/attachments/' . ($att->new_name ?? '');
-                    $msg->attachment_type = $att->type ?? 'file';
-                }
-            }
-            return $msg;
-        });
+        // Contrato anterior: sin "limit" se devuelve el arreglo completo en orden cronológico.
+        if (! $request->filled('limit')) {
+            return response()->json($consulta->orderBy('created_at')->orderBy('id')->get()->map(fn ($m) => $this->conAdjunto($m)));
+        }
 
-        return response()->json($messages);
+        // Paginación hacia atrás por (created_at, id): los mensajes nuevos no desplazan las páginas.
+        if ($request->filled('before')) {
+            $ancla = $this->conversacion(Auth::id(), (int) $request->id)->whereKey($request->before)->first();
+            abort_unless($ancla, 404, 'Ese mensaje no es de esta conversación.');
+            $consulta->where(fn ($q) => $q->where('created_at', '<', $ancla->created_at)
+                ->orWhere(fn ($q) => $q->where('created_at', $ancla->created_at)->where('id', '<', $ancla->id)));
+        }
+        $mensajes = $consulta->orderByDesc('created_at')->orderByDesc('id')->limit($request->integer('limit') + 1)->get();
+        $hayMas = $mensajes->count() > $request->integer('limit');
+
+        return response()->json([
+            'success' => true,
+            'data' => $mensajes->take($request->integer('limit'))->reverse()->map(fn ($m) => $this->conAdjunto($m))->values(),
+            'has_more' => $hayMas,
+        ]);
+    }
+
+    /** Solo mensajes entre estas dos cuentas: nadie más puede leer el hilo. */
+    private function conversacion(int $yo, int $otra)
+    {
+        return ChMessage::query()->where(fn ($q) => $q
+            ->where(fn ($q) => $q->where('from_id', $yo)->where('to_id', $otra))
+            ->orWhere(fn ($q) => $q->where('from_id', $otra)->where('to_id', $yo)));
+    }
+
+    private function conAdjunto(ChMessage $msg): ChMessage
+    {
+        $att = $msg->attachment ? json_decode($msg->attachment) : null;
+        if (is_object($att)) {
+            $msg->attachment_url = '/storage/attachments/' . ($att->new_name ?? ''); // ruta relativa
+            $msg->attachment_type = $att->type ?? 'file';
+            $msg->attachment_name = html_entity_decode($att->old_name ?? 'Archivo');
+        }
+
+        return $msg;
+    }
+
+    /** El mensaje ya está guardado: si el aviso en vivo falla, no se convierte en un error de envío. */
+    private function avisar(string $canal, string $evento, array $datos): void
+    {
+        try {
+            Chatify::push($canal, $evento, $datos);
+        } catch (\Throwable $e) {
+            Log::warning('No se pudo avisar en tiempo real: ' . $e->getMessage());
+        }
     }
 
     // 3. ENVIAR MENSAJE
     public function sendMessageJSON(Request $request)
     {
         $user = Auth::user();
+        $request->validate([
+            'id' => 'required|integer|exists:users,id',
+            'message' => 'nullable|string|max:5000|required_without:file',
+            'file' => 'nullable|file|max:20480|mimes:jpg,jpeg,png,gif,webp,pdf,doc,docx,zip,txt',
+            'client_id' => 'nullable|uuid',
+        ]);
+        abort_if((int) $request->id === $user->id, 422, 'No podés escribirte a vos.');
+
+        // El id lo propone la app: un reintento devuelve el mismo mensaje en vez de duplicarlo.
+        if ($request->filled('client_id') && ($existente = ChMessage::find($request->client_id))) {
+            abort_unless((int) $existente->from_id === $user->id && (int) $existente->to_id === (int) $request->id, 409, 'Ese identificador ya está en uso.');
+
+            return response()->json($this->conAdjunto($existente));
+        }
 
         $attachment = null;
         if ($request->hasFile('file')) {
@@ -96,14 +149,15 @@ class ChatApiController extends Controller
 
             $attachment = json_encode([
                 'new_name' => $fileName,
-                'old_name' => $file->getClientOriginalName(),
+                // La columna guarda 255 caracteres: un nombre largo cortaba el JSON y se perdía el adjunto
+                'old_name' => Str::limit(Str::ascii($file->getClientOriginalName()), 90),
                 'type' => $file->getClientOriginalExtension(),
                 'size' => $file->getSize(),
             ]);
         }
 
         $message = new ChMessage();
-        $message->id = Str::uuid();
+        $message->id = $request->input('client_id') ?: (string) Str::uuid7();
         $message->from_id = $user->id;
         $message->to_id = $request->id;
         $message->body = $request->message;
@@ -127,11 +181,13 @@ class ChatApiController extends Controller
         if ($attachment) {
             $att = json_decode($attachment);
             $attachmentUrl = '/storage/attachments/' . $att->new_name;
-            $message->attachment_url = $attachmentUrl;
+            $this->conAdjunto($message);
             $pusherData['attachment_url'] = $attachmentUrl;
+            $pusherData['attachment_type'] = $message->attachment_type;
+            $pusherData['attachment_name'] = $message->attachment_name;
         }
 
-        Chatify::push('private-chatify.' . $request->id, 'messaging', $pusherData);
+        $this->avisar('private-chatify.' . $request->id, 'messaging', $pusherData);
 
         // Enviar notificación push al destinatario
         $messageBody = $message->body ?? '📎 Te envió una imagen';
@@ -197,11 +253,7 @@ class ChatApiController extends Controller
     {
         $user = Auth::user();
         $userId = $request->id;
-        $images = ChMessage::where(function ($q) use ($user, $userId) {
-            $q->where('from_id', $user->id)->where('to_id', $userId);
-        })->orWhere(function ($q) use ($user, $userId) {
-            $q->where('from_id', $userId)->where('to_id', $user->id);
-        })->whereNotNull('attachment')->orderBy('created_at', 'desc')->get()->map(function ($msg) {
+        $images = $this->conversacion($user->id, (int) $userId)->whereNotNull('attachment')->orderBy('created_at', 'desc')->get()->map(function ($msg) {
             $att = json_decode($msg->attachment);
             if (!is_object($att)) return null;
             $ext = strtolower($att->type ?? '');
@@ -241,7 +293,7 @@ class ChatApiController extends Controller
 
     public function typing(Request $request)
     {
-        Chatify::push('private-chatify.' . $request->id, 'client-typing', ['from_id' => Auth::id(), 'typing' => true]);
+        $this->avisar('private-chatify.' . $request->id, 'client-typing', ['from_id' => Auth::id(), 'typing' => true]);
         return response()->json(['status' => 'ok']);
     }
 
@@ -249,7 +301,7 @@ class ChatApiController extends Controller
     {
         $user = Auth::user();
         ChMessage::where('from_id', $request->id)->where('to_id', $user->id)->where('seen', 0)->update(['seen' => 1]);
-        Chatify::push('private-chatify.' . $request->id, 'client-seen', ['from_id' => $user->id, 'seen' => true]);
+        $this->avisar('private-chatify.' . $request->id, 'client-seen', ['from_id' => $user->id, 'seen' => true]);
         return response()->json(['status' => 'seen']);
     }
 

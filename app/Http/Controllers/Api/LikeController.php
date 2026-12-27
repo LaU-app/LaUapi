@@ -29,6 +29,8 @@ class LikeController extends Controller
      */
     public function toggle(Post $post)
     {
+        abort_unless($post->canBeViewedBy(Auth::user()), 404, 'Esta publicación no está disponible.');
+
         try {
             $userId = Auth::id();
 
@@ -87,10 +89,12 @@ class LikeController extends Controller
      */
     public function index(Post $post)
     {
+        abort_unless($post->canBeViewedBy(Auth::user()), 404, 'Esta publicación no está disponible.');
+
         try {
             // Obtengo los likes con información de usuarios
             $likes = $post->likes()
-                ->with('user')
+                ->with('user:id,name,username,imagen,insignia,retrato')
                 ->orderBy('created_at', 'desc')
                 ->get();
 
