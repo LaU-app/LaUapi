@@ -18,8 +18,13 @@ class ProductController extends MarketplaceController
      */
     private const FILENAME_PATTERN = '/^[A-Za-z0-9\-]+\.(webp|jpe?g|png)$/';
 
-    private const RELATIONS = [
-        'images', 'category:id,name,slug,icon', 'user:id,name,username,imagen', 'store:'.\App\Models\Store::CARD_COLUMNS,
+    private const CONDITIONS = ['nuevo', 'como_nuevo', 'buen_estado', 'aceptable'];
+
+    /** Tramos con números redondos, más finos donde hay más cosas (casi todo cuesta menos de $30). */
+    private const PRICE_STEPS = [0, 2, 5, 10, 15, 20, 30, 50, 80, 120, 200];
+
+    public const RELATIONS = [
+        'images', 'category:id,name,slug,icon', 'user:id,name,username,imagen,retrato', 'store:'.\App\Models\Store::CARD_COLUMNS,
         'universidad:id,nombre,siglas,color_primario,latitud,longitud,radio_entrega_m',
     ];
 
@@ -55,7 +60,7 @@ class ProductController extends MarketplaceController
             'stock' => $required.'|integer|min:0|max:100000',
             'category_id' => $required.'|integer|exists:product_categories,id',
             'status' => ['sometimes', Rule::in(['active', 'paused'])],
-            'condition' => ['nullable', Rule::in(['nuevo', 'como_nuevo', 'buen_estado', 'aceptable'])],
+            'condition' => ['nullable', Rule::in(self::CONDITIONS)],
             'delivery_point' => 'nullable|string|max:120',
             // Campus donde se entrega (por defecto, el del vendedor) y punto exacto dentro de él.
             'universidad_id' => 'sometimes|nullable|integer|exists:universidades,id',
@@ -66,9 +71,9 @@ class ProductController extends MarketplaceController
         ]);
     }
 
-    public function index(Request $request)
+    private function validateFilters(Request $request): array
     {
-        $data = $request->validate([
+        return $request->validate([
             'search' => 'sometimes|string|max:255',
             'category' => 'sometimes|string|max:80',
             'category_id' => 'sometimes|integer',
@@ -77,19 +82,28 @@ class ProductController extends MarketplaceController
             'universidad_id' => 'sometimes|integer',
             'min_price' => 'sometimes|numeric|min:0',
             'max_price' => 'sometimes|numeric|min:0',
+            // Uno o varios estados separados por coma: «nuevo,como_nuevo».
+            'condition' => ['sometimes', 'string', 'max:80', 'regex:/^('.implode('|', self::CONDITIONS).')(,('.implode('|', self::CONDITIONS).'))*$/'],
             'only_available' => 'sometimes|in:true,false,1,0',
             'sort_by' => ['sometimes', Rule::in(['created_at', 'price'])],
             'sort_order' => ['sometimes', Rule::in(['asc', 'desc'])],
             'page' => 'sometimes|integer|min:1',
         ]);
+    }
 
-        $query = Product::with(self::RELATIONS)->visible();
+    /** El catálogo con los filtros puestos. `$except` deja uno afuera, para contar sus propias opciones. */
+    private function filtered(Request $request, array $data, array $except = [])
+    {
+        $data = array_diff_key($data, array_flip($except));
+        $query = Product::query()->visible();
 
         if ($request->boolean('only_available', true)) {
             $query->where('stock', '>', 0);
         }
-        if (isset($data['search'])) {
-            $query->where('name', 'like', '%'.$data['search'].'%');
+        // Cada palabra tiene que aparecer en el nombre o en la descripción, en cualquier orden.
+        foreach (array_slice(preg_split('/\s+/u', trim($data['search'] ?? ''), -1, PREG_SPLIT_NO_EMPTY), 0, 6) as $word) {
+            $like = '%'.addcslashes($word, '%_\\').'%';
+            $query->where(fn ($q) => $q->where('name', 'like', $like)->orWhere('description', 'like', $like));
         }
         if (isset($data['category'])) {
             $query->whereHas('category', fn ($q) => $q->where('slug', $data['category']));
@@ -99,6 +113,9 @@ class ProductController extends MarketplaceController
                 $query->where($column, $data[$param]);
             }
         }
+        if (isset($data['condition'])) {
+            $query->whereIn('condition', explode(',', $data['condition']));
+        }
         if (isset($data['min_price'])) {
             $query->where('price', '>=', $data['min_price']);
         }
@@ -106,14 +123,72 @@ class ProductController extends MarketplaceController
             $query->where('price', '<=', $data['max_price']);
         }
 
+        return $query;
+    }
+
+    public function index(Request $request)
+    {
+        $data = $this->validateFilters($request);
+        $query = $this->filtered($request, $data)->with(self::RELATIONS);
+
+        // Lo que coincide en el nombre va antes que lo que solo coincide en la descripción.
+        if (filled($data['search'] ?? null) && ! isset($data['sort_by'])) {
+            $query->orderByRaw('case when name like ? then 0 else 1 end', ['%'.addcslashes(trim($data['search']), '%_\\').'%']);
+        }
+
         return $this->respond(
             $query->orderBy($data['sort_by'] ?? 'created_at', $data['sort_order'] ?? 'desc')->orderBy('id')->paginate(20)
         );
     }
 
+    /**
+     * Cuántos hay de cada cosa con los filtros puestos, para que la hoja de filtros cuente en vivo.
+     * Cada grupo se cuenta sin su propio filtro: así se ve qué pasaría al cambiarlo.
+     */
+    public function facets(Request $request)
+    {
+        $data = $this->validateFilters($request);
+        $count = fn (array $except, string $column) => $this->filtered($request, $data, $except)
+            ->whereNotNull($column)->groupBy($column)->select($column)->selectRaw('count(*) as n')->pluck('n', $column)->map(fn ($n) => (int) $n);
+        $prices = $this->filtered($request, $data, ['min_price', 'max_price'])->orderBy('price')->limit(2000)->pluck('price')->map(fn ($p) => (float) $p);
+
+        return $this->respond([
+            'total' => $this->filtered($request, $data)->count(),
+            'conditions' => (object) $count(['condition'], 'condition')->all(),
+            'categories' => (object) $count(['category', 'category_id'], 'category_id')->all(),
+            'campuses' => (object) $count(['universidad_id'], 'universidad_id')->all(),
+            'price' => ['min' => $prices->first(), 'max' => $prices->last(), 'bars' => $this->priceBars($prices)],
+        ]);
+    }
+
+    private function priceBars($prices): array
+    {
+        $bars = [];
+        foreach (self::PRICE_STEPS as $i => $from) {
+            $to = self::PRICE_STEPS[$i + 1] ?? null;
+            $bars[] = ['from' => $from, 'to' => $to, 'count' => $prices->filter(fn ($p) => $p >= $from && ($to === null || $p < $to))->count()];
+        }
+
+        return $bars;
+    }
+
     public function show(Request $request, int $product)
     {
-        return $this->respond(Product::with(self::RELATIONS)->visible()->findOrFail($product));
+        return $this->respond(Product::with(self::RELATIONS)->withCount('favoritedBy as favorites_count')->visible()->findOrFail($product));
+    }
+
+    /** Más de la misma persona y cosas parecidas de otra gente, primero las del mismo campus y de precio cercano. */
+    public function related(int $product)
+    {
+        $record = Product::visible()->findOrFail($product);
+        $base = fn () => Product::with(self::RELATIONS)->available()->whereKeyNot($record->id);
+
+        return $this->respond([
+            'from_seller' => $base()->where('user_id', $record->user_id)->latest()->orderBy('id')->limit(8)->get(),
+            'similar' => $base()->where('user_id', '!=', $record->user_id)->where('category_id', $record->category_id)
+                ->orderByRaw('case when universidad_id = ? then 0 else 1 end', [$record->universidad_id ?? 0])
+                ->orderByRaw('abs(price - ?)', [(float) $record->price])->orderBy('id')->limit(8)->get(),
+        ]);
     }
 
     public function store(Request $request)
@@ -182,7 +257,8 @@ class ProductController extends MarketplaceController
             'page' => 'sometimes|integer|min:1',
         ]);
 
-        $query = $request->user()->products()->with(self::RELATIONS);
+        $query = $request->user()->products()->with(self::RELATIONS)
+            ->withCount(['favoritedBy as favorites_count', 'orderItems as pending_count' => fn ($q) => $q->whereHas('order', fn ($o) => $o->where('status', 'pending'))]);
         if (isset($data['status'])) {
             $query->where('status', $data['status']);
         }

@@ -2,8 +2,11 @@
 
 namespace App\Http\Controllers\Api\Marketplace;
 
+use App\Models\Order;
 use App\Models\Store;
+use App\Models\User;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -15,14 +18,18 @@ class StoreController extends MarketplaceController
     /** Umbral de "poco stock" en el panel. */
     private const LOW_STOCK = 5;
 
+    private const WEEKS = 8;
+
     /** Vitrina pública de una tienda. */
     public function show(Store $store)
     {
         abort_unless($store->is_active, 404);
 
         return $this->respond([
-            'store' => $store->load('category:id,name,slug,icon', 'user:id,name,username,imagen'),
-            'products' => $store->products()->with('images', 'category:id,name,slug,icon')->visible()->latest()->paginate(20),
+            // El rincón ya es público en el perfil: la tapa de la tienda usa el mismo color.
+            'store' => $store->load('category:id,name,slug,icon', 'user:id,name,username,imagen,retrato,rincon,universidad_id', 'user.universidad:id,nombre,siglas'),
+            'products' => $store->products()->with(ProductController::RELATIONS)->visible()->latest()->orderBy('id')->paginate(20),
+            'stats' => ['delivered' => Order::where('store_id', $store->id)->where('status', 'delivered')->count(), 'since' => $store->created_at],
         ]);
     }
 
@@ -101,13 +108,41 @@ class StoreController extends MarketplaceController
                 'pending_orders' => $user->sales()->where('status', 'pending')->count(),
                 'published_products' => $user->products()->where('status', 'active')->count(),
                 'delivered_total' => $user->sales()->where('status', 'delivered')->count(),
+                'favorites' => DB::table('product_favorites')->whereIn('product_id', $user->products()->select('id'))->count(),
             ],
-            'recent_orders' => $user->sales()->with('items', 'buyer:id,name,username,imagen')
+            'weekly' => $this->weekly($user),
+            'top_products' => $this->topProducts($user),
+            'recent_orders' => $user->sales()->with('items', 'buyer:id,name,username,imagen,retrato')
                 ->latest()->limit(5)->get(),
             'low_stock' => $user->products()->with('images')->visible()
                 ->where('stock', '<=', self::LOW_STOCK)
                 ->orderBy('stock')->limit(5)->get(),
         ]);
+    }
+
+    /** Lo entregado en las últimas ocho semanas, semana por semana y sin saltarse las vacías. */
+    private function weekly(User $user): array
+    {
+        $first = now()->startOfWeek()->subWeeks(self::WEEKS - 1);
+        $orders = $user->sales()->where('status', 'delivered')->where('delivered_at', '>=', $first)->get(['total', 'delivered_at'])
+            ->groupBy(fn ($order) => $order->delivered_at->copy()->startOfWeek()->toDateString());
+
+        return collect(range(0, self::WEEKS - 1))->map(function ($i) use ($first, $orders) {
+            $day = $first->copy()->addWeeks($i)->toDateString();
+            $week = $orders->get($day, collect());
+
+            return ['week' => $day, 'total' => round((float) $week->sum('total'), 2), 'orders' => $week->count()];
+        })->all();
+    }
+
+    /** Lo más entregado, contado por unidades de pedidos que sí se entregaron. */
+    private function topProducts(User $user)
+    {
+        return DB::table('order_items')->join('orders', 'orders.id', '=', 'order_items.order_id')
+            ->where('orders.seller_id', $user->id)->where('orders.status', 'delivered')
+            ->groupBy('order_items.product_id', 'order_items.product_name')
+            ->selectRaw('order_items.product_id, order_items.product_name as name, sum(order_items.quantity) as units')
+            ->orderByDesc('units')->limit(3)->get()->map(fn ($row) => [...(array) $row, 'units' => (int) $row->units]);
     }
 
     private function validateStore(Request $request, bool $creating): array
