@@ -3,462 +3,580 @@
 @section('title', 'Carreras')
 
 @section('view-contenido')
+    <div class="flex-1 flex flex-col gap-4 overflow-hidden min-w-0 p-3 lg:p-0">
 
-<div class="flex-1 flex flex-col overflow-hidden h-screen relative">
+        {{-- ===== HEADER (buscador de carreras + acciones) ===== --}}
+        <header
+            class="bg-app-base dark:bg-gray-900 rounded-[2rem] px-4 md:px-5 py-3 flex items-center justify-between gap-3 shadow-sm flex-shrink-0 transition-colors duration-300">
+            <div class="flex items-center flex-1 min-w-0">
+                <button id="open-sidebar-button" class="text-slate-500 dark:text-gray-200 focus:outline-none lg:hidden mr-3">
+                    <i class="fas fa-bars fa-2x"></i>
+                </button>
+                <div
+                    class="flex items-center gap-3 bg-white dark:bg-gray-800 px-4 h-[50px] rounded-full w-full max-w-[380px]">
+                    <i class="fas fa-search text-slate-500 dark:text-gray-400"></i>
+                    <input type="text" id="career-search" placeholder="Buscar carrera..."
+                        class="text-sm bg-transparent outline-none w-full placeholder-slate-500 dark:placeholder-gray-400 text-slate-800 dark:text-gray-100">
+                </div>
+            </div>
+
+            <div class="flex items-center gap-2 md:gap-3">
+                <button type="button" onclick="toggleModal('list-careers-modal')" title="Ver listado"
+                    class="h-[46px] px-4 md:px-5 rounded-full bg-white dark:bg-gray-800 text-sm font-medium text-slate-700 dark:text-gray-200 flex items-center gap-2 hover:bg-slate-100 dark:hover:bg-gray-700 transition whitespace-nowrap">
+                    <i class="fa-solid fa-clipboard-list"></i><span class="hidden md:inline">Ver listado</span>
+                </button>
+                <button type="button" onclick="toggleModal('create-career-modal')" title="Nueva carrera"
+                    class="btn-g h-[46px] px-4 md:px-5 rounded-full text-sm font-medium text-white border border-app-dark flex items-center gap-2 hover:opacity-90 transition whitespace-nowrap">
+                    <i class="fas fa-plus"></i><span class="hidden md:inline">Nueva Carrera</span>
+                </button>
+            </div>
+        </header>
+
+        {{-- ===== CONTENIDO ===== --}}
+        <main
+            class="flex-1 min-h-0 flex flex-col overflow-hidden bg-app-base dark:bg-gray-900 rounded-[2rem] shadow-sm p-4 md:p-5 transition-colors duration-300">
+
+            {{-- Título --}}
+            <div class="flex flex-col md:flex-row md:items-end justify-between gap-4 pt-1 shrink-0">
+                <div>
+                    <h1
+                        class="text-3xl md:text-[44px] font-medium text-slate-900 dark:text-white tracking-tight leading-none">
+                        Carreras</h1>
+                    <p class="text-[15px] text-slate-500 dark:text-gray-400 mt-2">Mostrando: <span
+                            class="font-semibold text-app-mid dark:text-app-light"
+                            id="current-uni-label">{{ $universidades->where('id', $activeUniId)->first()->nombre ?? 'Seleccione una' }}</span>
+                    </p>
+                </div>
+                <div class="flex items-center gap-2">
+                    <button type="button" onclick="toggleUniPanel()"
+                        class="xl:hidden h-[46px] px-5 rounded-full bg-white dark:bg-gray-800 text-sm font-medium text-slate-700 dark:text-gray-200 flex items-center gap-2 hover:bg-slate-100 dark:hover:bg-gray-700 transition">
+                        <i class="fas fa-filter text-app-mid dark:text-app-light"></i> Universidades
+                    </button>
+                    <button type="button" onclick="openAssignCareerModal()"
+                        class="h-[46px] px-5 rounded-full border border-app-dark/70 dark:border-gray-500 text-sm font-medium text-slate-800 dark:text-gray-200 flex items-center gap-2 hover:bg-white dark:hover:bg-gray-800 transition whitespace-nowrap">
+                        <i class="fas fa-link"></i> Vincular Carrera
+                    </button>
+                </div>
+            </div>
+
+            <div class="relative flex flex-1 min-h-0 gap-4 mt-5">
+
+                {{-- Fondo del panel en móvil --}}
+                <div id="uni-backdrop" onclick="toggleUniPanel()"
+                    class="fixed inset-0 z-[44] bg-gray-900/60 backdrop-blur-sm hidden xl:hidden"></div>
+
+                {{-- Panel de universidades --}}
+                <aside id="uni-panel"
+                    class="card fixed xl:static inset-y-3 left-3 z-[45] w-[300px] shrink-0 flex flex-col overflow-hidden shadow-2xl xl:shadow-sm -translate-x-[115%] xl:translate-x-0 transition-transform duration-300">
+
+                    <div class="flex items-center justify-between px-5 pt-5 pb-3">
+                        <p class="text-[11px] font-medium tracking-wider uppercase text-slate-400 dark:text-gray-500">
+                            Filtrar por universidad</p>
+                        <button type="button" onclick="toggleUniPanel()"
+                            class="xl:hidden text-slate-500 dark:text-gray-300"><i class="fas fa-times"></i></button>
+                    </div>
+
+                    <div class="px-4 pb-3">
+                        <div class="flex items-center gap-2 h-[42px] px-4 rounded-full bg-slate-50 dark:bg-gray-800/60">
+                            <i class="text-sm fas fa-search text-slate-400"></i>
+                            <input type="text" id="uni-filter" placeholder="Buscar..."
+                                class="w-full text-sm bg-transparent outline-none placeholder-slate-400 text-slate-800 dark:text-gray-100">
+                        </div>
+                    </div>
+
+                    <div class="flex-1 p-2 space-y-1 overflow-y-auto custom-scrollbar">
+                        @foreach ($universidades as $uni)
+                            @php
+                                $isActive = $uni->id == $activeUniId;
+                                $color = $uni->color_primario ?? '#4b5563';
+                                $btnClasses = $isActive
+                                    ? 'bg-indigo-50 dark:bg-indigo-900/30 border-indigo-200 dark:border-indigo-800'
+                                    : 'hover:bg-slate-50 dark:hover:bg-gray-700 border-transparent';
+                                $textClasses = $isActive
+                                    ? 'font-bold text-slate-800 dark:text-gray-200'
+                                    : 'font-semibold text-slate-700 dark:text-gray-300';
+                                $iconClasses = $isActive ? 'opacity-100' : 'opacity-0 group-hover:opacity-100';
+                            @endphp
+
+                            <button type="button" onclick="switchTab(this)" data-id="{{ $uni->id }}"
+                                data-nombre="{{ $uni->nombre }}" id="tab-btn-{{ $uni->id }}"
+                                class="uni-tab-btn w-full text-left flex items-center p-3 rounded-2xl border transition-colors group {{ $btnClasses }}">
+
+                                <div class="flex items-center justify-center flex-shrink-0 w-10 h-10 mr-3 text-xs font-bold uppercase rounded-xl"
+                                    style="background-color: {{ $color }}22; color: {{ $color }};">
+                                    {{ substr($uni->siglas ?? $uni->nombre, 0, 3) }}
+                                </div>
+
+                                <div class="min-w-0">
+                                    <h4 class="text-sm {{ $textClasses }} truncate w-36" id="tab-title-{{ $uni->id }}">
+                                        {{ $uni->nombre }}</h4>
+                                    <p class="text-xs text-slate-500 dark:text-gray-400">{{ $uni->carreras->count() }}
+                                        Carreras</p>
+                                </div>
+                                <i class="ml-auto text-xs transition-opacity fas fa-chevron-right text-app-mid {{ $iconClasses }}"
+                                    id="tab-icon-{{ $uni->id }}"></i>
+                            </button>
+                        @endforeach
+                    </div>
+                </aside>
+
+                {{-- Carreras por universidad --}}
+                <div class="flex-1 min-w-0 overflow-y-auto custom-scrollbar pr-1">
+                    @foreach ($universidades as $uni)
+                        <div id="grid-{{ $uni->id }}"
+                            class="grid-content {{ $uni->id == $activeUniId ? '' : 'hidden' }} grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-4 fade-in">
+
+                            @forelse ($uni->carreras as $carrera)
+                                @php
+                                    // Colores fijos por ID: se ve variado pero no cambia al recargar
+                                    $colores = ['#3b82f6', '#10b981', '#8b5cf6', '#f59e0b', '#ef4444', '#0ea5e9', '#f97316', '#14b8a6', '#ec4899'];
+                                    $colorCard = $colores[$carrera->id % count($colores)];
+                                @endphp
+
+                                <div class="career-card card p-5 flex flex-col"
+                                    data-nombre="{{ strtolower($carrera->nombre) }}">
+                                    <div class="flex items-start justify-between">
+                                        <div class="flex items-center justify-center w-12 h-12 rounded-2xl"
+                                            style="background-color: {{ $colorCard }}22; color: {{ $colorCard }};">
+                                            <i class="fas fa-graduation-cap fa-lg"></i>
+                                        </div>
+                                        <button type="button" title="Eliminar"
+                                            class="flex items-center justify-center w-9 h-9 text-sm rounded-full border border-slate-200 dark:border-gray-600 text-slate-400 hover:text-red-500 hover:border-red-300 dark:hover:border-red-700 transition-colors">
+                                            <i class="fas fa-trash"></i>
+                                        </button>
+                                    </div>
+
+                                    <h4
+                                        class="mt-4 text-[17px] font-medium leading-tight text-slate-900 dark:text-white">
+                                        {{ $carrera->nombre }}</h4>
+
+                                    <div
+                                        class="flex items-center justify-between pt-4 mt-auto border-t border-slate-100 dark:border-gray-700">
+                                        <span class="text-xs text-slate-500 dark:text-gray-400">Estudiantes</span>
+                                        <span
+                                            class="text-[11px] font-semibold text-app-mid dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-900/40 px-2.5 py-0.5 rounded-full">{{ $carrera->users_count ?? 0 }}</span>
+                                    </div>
+                                </div>
+                            @empty
+                                <div class="col-span-full py-16 text-center text-slate-500 dark:text-gray-400">
+                                    <i class="mb-3 fas fa-folder-open fa-3x text-slate-300 dark:text-gray-600"></i>
+                                    <p>No hay carreras registradas en esta universidad aún.</p>
+                                </div>
+                            @endforelse
+                        </div>
+                    @endforeach
+                </div>
+            </div>
+        </main>
+    </div>
+
     
-    <header class="h-20 bg-white dark:bg-gray-800 shadow-sm flex items-center justify-between px-4 md:px-8 shrink-0 transition-colors duration-300 z-20 relative">
-        <div class="flex items-center">
-            <button id="open-sidebar-button" class="text-gray-500 dark:text-gray-200 focus:outline-none lg:hidden mr-4"><i class="fas fa-bars fa-2x"></i></button>
-            <h2 class="text-xl md:text-2xl font-bold text-gray-700 dark:text-white truncate">Carreras</h2>
-        </div>
-        <div>
-            <button onclick="toggleModal('list-careers-modal')" class="bg-indigo-600 hover:bg-indigo-700 text-white px-3 md:px-4 py-2 rounded-lg text-sm font-medium shadow transition whitespace-nowrap">
-                <i class="fa-solid fa-clipboard-list"></i> <span class="hidden md:inline">Ver Carrera (listado)</span><span class="md:hidden">Listado</span>
-            </button>
+    {{-- ===== MODAL: NUEVA CARRERA (CATÁLOGO) ===== --}}
+    <div id="create-career-modal" class="hidden fixed inset-0 z-50 overflow-y-auto" aria-labelledby="create-career-modal-title" role="dialog"
+        aria-modal="true">
+        <div class="fixed inset-0 bg-gray-900/60 backdrop-blur-sm" aria-hidden="true"
+            onclick="toggleModal('create-career-modal')"></div>
 
-            <button onclick="toggleModal('create-career-modal')" class="bg-indigo-600 hover:bg-indigo-700 text-white px-3 md:px-4 py-2 rounded-lg text-sm font-medium shadow transition whitespace-nowrap">
-                <i class="fas fa-plus mr-1"></i> <span class="hidden md:inline">Nueva Carrera (Catálogo)</span><span class="md:hidden">Nueva</span>
-            </button>
-        </div>
-    </header>
+        <div class="relative flex items-end sm:items-center justify-center min-h-full p-4 pointer-events-none">
+            <div
+                class="pointer-events-auto relative w-full sm:max-w-lg bg-[#fcfcff] dark:bg-[#1e2235] rounded-[2rem] shadow-2xl overflow-hidden fade-in">
 
-    <main class="flex-1 overflow-hidden flex relative bg-gray-50 dark:bg-gray-900 transition-colors duration-300">
-        
-        <div id="uni-panel" class="absolute inset-y-0 left-0 z-10 w-80 bg-white dark:bg-gray-800 border-r border-gray-200 dark:border-gray-700 flex flex-col shadow-2xl xl:shadow-none transform -translate-x-full xl:translate-x-0 xl:relative transition-transform duration-300">
-            <div class="p-4 border-b border-gray-100 dark:border-gray-700 flex justify-between items-center xl:block">
-                <p class="text-xs font-bold text-gray-400 uppercase">Filtrar por Universidad</p>
-                <button onclick="toggleUniPanel()" class="text-gray-500 xl:hidden"><i class="fas fa-times"></i></button>
-            </div>
-            
-            <div class="px-4 pb-4 xl:pt-4">
-                <div class="relative">
-                    <i class="fas fa-search absolute left-3 top-2.5 text-gray-400 text-sm"></i>
-                    <input type="text" placeholder="Buscar..." class="w-full bg-gray-100 dark:bg-gray-900 text-gray-700 dark:text-gray-200 text-sm rounded-lg pl-9 pr-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-500">
-                </div>
-            </div>
-            
-            <div class="flex-1 overflow-y-auto p-2 space-y-1 custom-scrollbar">
-                
-                @foreach($universidades as $uni)
-                    @php 
-                        $isActive = ($uni->id == $activeUniId); 
-                        $btnClasses = $isActive ? 'bg-indigo-50 dark:bg-indigo-900/30 border-indigo-200 dark:border-indigo-800' : 'hover:bg-gray-50 dark:hover:bg-gray-700 border-transparent';
-                        $textClasses = $isActive ? 'font-bold text-gray-800 dark:text-gray-200' : 'font-semibold text-gray-700 dark:text-gray-300';
-                        $iconClasses = $isActive ? 'opacity-100' : 'opacity-0 group-hover:opacity-100';
-                    @endphp
+                <button type="button" onclick="toggleModal('create-career-modal')" title="Cerrar"
+                    class="absolute z-10 flex items-center justify-center w-10 h-10 rounded-full border-2 border-app-mid text-app-mid dark:text-app-light dark:border-app-light top-4 right-4 hover:bg-indigo-50 dark:hover:bg-gray-700 transition">
+                    <i class="fas fa-times"></i>
+                </button>
 
-                    <button onclick="switchTab('{{ $uni->id }}', '{{ $uni->nombre }}')" id="tab-btn-{{ $uni->id }}" class="uni-tab-btn w-full text-left flex items-center p-3 rounded-lg transition-colors group {{ $btnClasses }}">
-                        
-                        <div class="h-8 w-8 rounded-md flex items-center justify-center text-white text-xs font-bold mr-3 shrink-0" style="background-color: {{ $uni->color_primario ?? '#4b5563' }};">
-                            {{ substr($uni->siglas ?? $uni->nombre, 0, 3) }}
+                <form action="{{ route('su.ca.store') }}" method="POST">
+                    @csrf
+                    <div class="flex items-center gap-4 px-6 pt-7 pb-5 pr-16">
+                        <div
+                            class="flex items-center justify-center flex-shrink-0 w-16 h-16 text-2xl rounded-2xl bg-indigo-50 dark:bg-indigo-900/40 text-app-mid dark:text-app-light ring-4 ring-indigo-50 dark:ring-gray-700">
+                            <i class="fas fa-plus"></i>
                         </div>
-                        
-                        <div>
-                            <h4 class="text-sm {{ $textClasses }} truncate w-40" id="tab-title-{{ $uni->id }}">{{ $uni->nombre }}</h4>
-                            <p class="text-xs text-gray-500 dark:text-gray-400">{{ $uni->carreras->count() }} Carreras</p>
+                        <div class="min-w-0">
+                            <h3 id="create-career-modal-title"
+                                class="text-2xl font-medium leading-tight text-slate-900 dark:text-white">Crear nueva carrera</h3>
+                            <p class="text-sm text-slate-500 dark:text-gray-400">Se agrega al catálogo general, sin universidad asignada.</p>
                         </div>
-                        <i class="fas fa-chevron-right ml-auto text-xs text-indigo-400 transition-opacity {{ $iconClasses }}" id="tab-icon-{{ $uni->id }}"></i>
-                    </button>
-                @endforeach
-
-            </div>
-        </div>
-
-        <div id="uni-backdrop" onclick="toggleUniPanel()" class="absolute inset-0 bg-gray-900/50 z-[1] hidden xl:hidden transition-opacity"></div>
-
-        <div class="flex-1 overflow-y-auto w-full p-4 md:p-8 custom-scrollbar">
-            
-            <div class="flex flex-col md:flex-row justify-between items-start md:items-end mb-6 gap-4">
-                <div>
-                    <button onclick="toggleUniPanel()" class="xl:hidden mb-2 inline-flex items-center px-3 py-1.5 border border-gray-300 dark:border-gray-600 shadow-sm text-xs font-medium rounded text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-800 hover:bg-gray-50 focus:outline-none">
-                        <i class="fas fa-filter mr-2 text-indigo-500"></i> Filtrar Universidad
-                    </button>
-                    <h3 class="text-2xl font-bold text-gray-800 dark:text-white">Carreras Disponibles</h3>
-                    <p class="text-sm text-gray-500 dark:text-gray-400">Mostrando: <span class="font-semibold text-indigo-600 dark:text-indigo-400" id="current-uni-label">{{ $universidades->where('id', $activeUniId)->first()->nombre ?? 'Seleccione una' }}</span></p>
-                </div>
-                <div>
-                    <button onclick="openAssignCareerModal()" class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-200 px-3 md:px-4 py-2 rounded-lg text-sm font-medium shadow-sm transition whitespace-nowrap">
-                        <i class="fas fa-link mr-1"></i> Vincular Carrera
-                    </button>
-                </div>
-            </div>
-
-            @foreach($universidades as $uni)
-                <div id="grid-{{ $uni->id }}" class="grid-content {{ $uni->id == $activeUniId ? '' : 'hidden' }} grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-3 gap-5 animate-fade-in">
-                    
-                    @forelse($uni->carreras as $carrera)
-                        @php
-                            // Una lista de colores HEX atractivos (puedes agregar o quitar los que quieras)
-                            $colores = ['#3b82f6', '#10b981', '#8b5cf6', '#f59e0b', '#ef4444', '#0ea5e9', '#f97316', '#14b8a6', '#ec4899'];
-                            
-                            // Seleccionamos un color usando el ID de la carrera. 
-                            // Esto garantiza que se vea variado, pero no cambie al recargar la página.
-                            $colorCard = $colores[$carrera->id % count($colores)];
-                        @endphp
-
-                        <div class="bg-white dark:bg-gray-800 p-6 rounded-[1.5rem] shadow-sm hover:shadow-lg transition-shadow border border-gray-100 dark:border-gray-700 relative overflow-hidden group">
-                            
-                            <div class="absolute left-0 top-0 bottom-0 w-2" style="background-color: {{ $colorCard }};"></div>
-                            
-                            <div class="flex justify-between items-start mb-4 pl-2">
-                                <div class="p-2 rounded-lg" style="background-color: {{ $colorCard }}20; color: {{ $colorCard }};">
-                                    <i class="fas fa-graduation-cap fa-lg"></i>
-                                </div>
-                            </div>
-                            
-                            <div class="pl-2">
-                                <h4 class="text-lg font-bold text-gray-800 dark:text-white leading-tight mb-1 transition-colors">{{ $carrera->nombre }}</h4>
-                                <div class="mt-4 pt-4 border-t border-gray-100 dark:border-gray-700 flex justify-between items-center">
-                                    <div class="text-xs text-gray-400">{{ $carrera->users_count ?? 0 }} estudiantes</div>
-                                    <button class="text-gray-400 hover:text-indigo-600 dark:hover:text-white transition-colors">
-                                        <i class="fas fa-trash"></i>
-                                    </button>
-                                </div>
-                            </div>
-                        </div>
-                    @empty
-                        <div class="col-span-full py-10 text-center text-gray-500 dark:text-gray-400">
-                            <i class="fas fa-folder-open fa-3x mb-3 opacity-20"></i>
-                            <p>No hay carreras registradas en esta universidad aún.</p>
-                        </div>
-                    @endforelse
-                </div>
-            @endforeach
-
-        </div>
-    </main>
-</div>
-
-<div id="create-career-modal" class="hidden fixed inset-0 z-50 overflow-y-auto backdrop-blur-sm transition-opacity duration-300">
-    <div class="flex items-end justify-center min-h-screen py-4 px-4 items-center text-center sm:block sm:p-0">
-        <div class="fixed inset-0 bg-gray-900 bg-opacity-75" onclick="toggleModal('create-career-modal')"></div>
-        <span class="hidden sm:inline-block sm:align-middle sm:h-screen">&#8203;</span>
-        
-        <div class="inline-block align-bottom bg-white dark:bg-gray-800 rounded-[1.5rem] text-left overflow-hidden shadow-xl transform transition-all sm:my-8 sm:align-middle sm:max-w-lg w-full">
-            <form action="{{ route('su.ca.store') }}" method="POST">
-                @csrf
-                <div class="bg-white dark:bg-gray-800 px-4 pt-5 pb-4 sm:p-6 sm:pb-4">
-                    <h3 class="text-lg font-medium text-gray-900 dark:text-white mb-4 flex items-center">
-                        <div class="h-8 w-8 bg-indigo-100 text-indigo-600 rounded-lg flex items-center justify-center mr-3"><i class="fas fa-plus"></i></div>
-                        Crear Nueva Carrera
-                    </h3>
-                    <p class="text-sm text-gray-500 mb-4">Esta carrera se agregará al catálogo general, pero aún no estará asignada a ninguna universidad.</p>
-                    <div>
-                        <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">Nombre de la Carrera</label>
-                        <input type="text" name="nombre" class="mt-1 block w-full rounded-md border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-white shadow-sm p-2 border" placeholder="Ej. Arquitectura" required>
                     </div>
-                </div>
-                <div class="bg-gray-50 dark:bg-gray-700 px-4 py-3 sm:flex sm:flex-row-reverse">
-                    <button type="submit" class="w-full inline-flex justify-center rounded-md border border-transparent shadow-sm px-4 py-2 bg-indigo-600 text-base font-medium text-white hover:bg-indigo-700 sm:ml-3 sm:w-auto sm:text-sm">Guardar</button>
-                    <button type="button" class="mt-3 w-full inline-flex justify-center rounded-md border border-gray-300 dark:border-gray-600 shadow-sm px-4 py-2 bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-200 hover:bg-gray-50 sm:mt-0 sm:ml-3 sm:w-auto sm:text-sm" onclick="toggleModal('create-career-modal')">Cancelar</button>
-                </div>
-            </form>
+
+                    <div class="px-6 pb-2">
+                        <label class="block mb-1.5 text-xs font-medium text-slate-500 dark:text-gray-400" for="create_nombre">Nombre de la carrera <span class="text-red-500">*</span></label>
+                        <input type="text" id="create_nombre" name="nombre" class="block w-full h-[46px] px-4 rounded-xl border border-slate-200 dark:border-gray-600 bg-slate-50 dark:bg-gray-800/60 text-sm text-slate-800 dark:text-gray-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-app-mid focus:border-transparent transition" placeholder="Ej. Arquitectura" required>
+                    </div>
+
+                    <div class="flex flex-col-reverse sm:flex-row gap-3 px-6 pt-5 pb-6">
+                        <button type="button" onclick="toggleModal('create-career-modal')"
+                            class="w-full sm:flex-1 h-[50px] shrink-0 rounded-full border border-app-dark/70 dark:border-gray-500 text-base font-medium text-slate-800 dark:text-gray-200 hover:bg-slate-50 dark:hover:bg-gray-700 transition">
+                            Cancelar
+                        </button>
+                        <button type="submit"
+                            class="btn-g w-full sm:flex-1 h-[50px] shrink-0 rounded-full text-base font-medium text-white border border-app-dark hover:opacity-90 transition">
+                            Guardar
+                        </button>
+                    </div>
+                </form>
+            </div>
         </div>
     </div>
-</div>
 
-<div id="assign-career-modal" class="hidden fixed inset-0 z-50 overflow-y-auto backdrop-blur-sm transition-opacity duration-300">
-    <div class="flex items-end justify-center min-h-screen py-4 px-4 items-center text-center sm:block sm:p-0">
-        <div class="fixed inset-0 bg-gray-900 bg-opacity-75" onclick="toggleModal('assign-career-modal')"></div>
-        <span class="hidden sm:inline-block sm:align-middle sm:h-screen">&#8203;</span>
-        
-        <div class="inline-block align-bottom bg-white dark:bg-gray-800 rounded-[1.5rem] text-left overflow-hidden shadow-xl transform transition-all sm:my-8 sm:align-middle sm:max-w-lg w-full">
-            <form action="{{ route('su.ca.assign') }}" method="POST">
-                @csrf
-                <div class="bg-white dark:bg-gray-800 px-4 pt-5 pb-4 sm:p-6 sm:pb-4">
-                    <h3 class="text-lg font-medium text-gray-900 dark:text-white mb-4 flex items-center">
-                        <div class="h-8 w-8 bg-green-100 text-green-600 rounded-lg flex items-center justify-center mr-3"><i class="fas fa-link"></i></div>
-                        Vincular Carrera
-                    </h3>
-                    
-                    <div class="space-y-4">
+    {{-- ===== MODAL: VINCULAR CARRERA ===== --}}
+    <div id="assign-career-modal" class="hidden fixed inset-0 z-50 overflow-y-auto" aria-labelledby="assign-career-modal-title" role="dialog"
+        aria-modal="true">
+        <div class="fixed inset-0 bg-gray-900/60 backdrop-blur-sm" aria-hidden="true"
+            onclick="toggleModal('assign-career-modal')"></div>
+
+        <div class="relative flex items-end sm:items-center justify-center min-h-full p-4 pointer-events-none">
+            <div
+                class="pointer-events-auto relative w-full sm:max-w-lg bg-[#fcfcff] dark:bg-[#1e2235] rounded-[2rem] shadow-2xl overflow-hidden fade-in">
+
+                <button type="button" onclick="toggleModal('assign-career-modal')" title="Cerrar"
+                    class="absolute z-10 flex items-center justify-center w-10 h-10 rounded-full border-2 border-app-mid text-app-mid dark:text-app-light dark:border-app-light top-4 right-4 hover:bg-indigo-50 dark:hover:bg-gray-700 transition">
+                    <i class="fas fa-times"></i>
+                </button>
+
+                <form action="{{ route('su.ca.assign') }}" method="POST">
+                    @csrf
+                    <div class="flex items-center gap-4 px-6 pt-7 pb-5 pr-16">
+                        <div
+                            class="flex items-center justify-center flex-shrink-0 w-16 h-16 text-2xl rounded-2xl bg-indigo-50 dark:bg-indigo-900/40 text-app-mid dark:text-app-light ring-4 ring-indigo-50 dark:ring-gray-700">
+                            <i class="fas fa-link"></i>
+                        </div>
+                        <div class="min-w-0">
+                            <h3 id="assign-career-modal-title"
+                                class="text-2xl font-medium leading-tight text-slate-900 dark:text-white">Vincular carrera</h3>
+                            <p class="text-sm text-slate-500 dark:text-gray-400">Asigna una carrera del catálogo a la universidad activa.</p>
+                        </div>
+                    </div>
+
+                    <div class="px-6 pb-2">
                         <input type="hidden" name="universidad_id" id="hidden_assign_uni_id" value="">
-                        
-                        <!-- <div>
-                            <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">Selecciona la Carrera del Catálogo</label>
-                            <select name="carrera_id" class="mt-1 block w-full rounded-md border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-white shadow-sm p-2 border" required>
-                                <option value="" disabled selected>Elige una carrera...</option>
-                                @foreach($todasLasCarreras as $catCarrera)
-                                    <option value="{{ $catCarrera->id }}">{{ $catCarrera->nombre }}</option>
-                                @endforeach
-                            </select>
-                        </div> -->
-
-                        <div>
-                            <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Selecciona la Carrera del Catálogo</label>
-                            
-                            <select id="select-carrera" name="carrera_id" placeholder="Busca o elige una carrera..." autocomplete="off" required>
-                                <option value="">Busca o elige una carrera...</option>
-                                @foreach($todasLasCarreras as $catCarrera)
-                                    <option value="{{ $catCarrera->id }}">{{ $catCarrera->nombre }}</option>
-                                @endforeach
-                            </select>
-                        </div>
+                        <label class="block mb-1.5 text-xs font-medium text-slate-500 dark:text-gray-400">Carrera del catálogo <span class="text-red-500">*</span></label>
+                        <select id="select-carrera" name="carrera_id" placeholder="Busca o elige una carrera..." autocomplete="off" required>
+                            <option value="">Busca o elige una carrera...</option>
+                            @foreach ($todasLasCarreras as $catCarrera)
+                                <option value="{{ $catCarrera->id }}">{{ $catCarrera->nombre }}</option>
+                            @endforeach
+                        </select>
                     </div>
-                </div>
-                <div class="bg-gray-50 dark:bg-gray-700 px-4 py-3 sm:flex sm:flex-row-reverse">
-                    <button type="submit" class="w-full inline-flex justify-center rounded-md border border-transparent shadow-sm px-4 py-2 bg-green-600 text-base font-medium text-white hover:bg-green-700 sm:ml-3 sm:w-auto sm:text-sm">Vincular</button>
-                    <button type="button" class="mt-3 w-full inline-flex justify-center rounded-md border border-gray-300 dark:border-gray-600 shadow-sm px-4 py-2 bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-200 hover:bg-gray-50 sm:mt-0 sm:ml-3 sm:w-auto sm:text-sm" onclick="toggleModal('assign-career-modal')">Cancelar</button>
-                </div>
-            </form>
+
+                    <div class="flex flex-col-reverse sm:flex-row gap-3 px-6 pt-5 pb-6">
+                        <button type="button" onclick="toggleModal('assign-career-modal')"
+                            class="w-full sm:flex-1 h-[50px] shrink-0 rounded-full border border-app-dark/70 dark:border-gray-500 text-base font-medium text-slate-800 dark:text-gray-200 hover:bg-slate-50 dark:hover:bg-gray-700 transition">
+                            Cancelar
+                        </button>
+                        <button type="submit"
+                            class="btn-g w-full sm:flex-1 h-[50px] shrink-0 rounded-full text-base font-medium text-white border border-app-dark hover:opacity-90 transition">
+                            Vincular
+                        </button>
+                    </div>
+                </form>
+            </div>
         </div>
     </div>
-</div>
 
-<div id="list-careers-modal" class="hidden fixed inset-0 z-50 overflow-y-auto backdrop-blur-sm transition-opacity duration-300">
-    <div class="flex items-center justify-center min-h-screen py-4 px-4 text-center sm:block sm:p-0">
-        <div class="fixed inset-0 bg-gray-900 bg-opacity-75" onclick="toggleModal('list-careers-modal')"></div>
-        <span class="hidden sm:inline-block sm:align-middle sm:h-screen">&#8203;</span>
-        
-        <div class="inline-block align-bottom bg-white dark:bg-gray-800 rounded-[1.5rem] text-left overflow-hidden shadow-xl transform transition-all sm:my-8 sm:align-middle sm:max-w-lg w-full">
-            
-            <div class="bg-white dark:bg-gray-800 px-6 pt-6 pb-4 border-b border-gray-100 dark:border-gray-700 flex justify-between items-center">
-                <h3 class="text-lg font-bold text-gray-900 dark:text-white flex items-center">
-                    <div class="h-8 w-8 bg-indigo-100 text-indigo-600 rounded-lg flex items-center justify-center mr-3">
-                        <i class="fa-solid fa-clipboard-list"></i>
-                    </div>
-                    Catálogo de Carreras
-                </h3>
-                <button onclick="toggleModal('list-careers-modal')" class="text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 transition-colors">
-                    <i class="fas fa-times fa-lg"></i>
+    {{-- ===== MODAL: CATÁLOGO DE CARRERAS ===== --}}
+    <div id="list-careers-modal" class="hidden fixed inset-0 z-50 overflow-y-auto" aria-labelledby="list-careers-modal-title" role="dialog"
+        aria-modal="true">
+        <div class="fixed inset-0 bg-gray-900/60 backdrop-blur-sm" aria-hidden="true"
+            onclick="toggleModal('list-careers-modal')"></div>
+
+        <div class="relative flex items-end sm:items-center justify-center min-h-full p-4 pointer-events-none">
+            <div
+                class="pointer-events-auto relative w-full sm:max-w-lg bg-[#fcfcff] dark:bg-[#1e2235] rounded-[2rem] shadow-2xl overflow-hidden fade-in">
+
+                <button type="button" onclick="toggleModal('list-careers-modal')" title="Cerrar"
+                    class="absolute z-10 flex items-center justify-center w-10 h-10 rounded-full border-2 border-app-mid text-app-mid dark:text-app-light dark:border-app-light top-4 right-4 hover:bg-indigo-50 dark:hover:bg-gray-700 transition">
+                    <i class="fas fa-times"></i>
                 </button>
-            </div>
-            
-            <div class="px-6 py-4 max-h-96 overflow-y-auto custom-scrollbar bg-gray-50/50 dark:bg-gray-800/50">
-                <div class="space-y-2">
-                    @forelse($todasLasCarreras as $catCarrera)
-                        <div class="flex items-center justify-between p-3 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl hover:border-indigo-300 dark:hover:border-indigo-600 transition-colors group">
-                            <div class="flex items-center">
-                                <i class="fas fa-graduation-cap text-gray-400 group-hover:text-indigo-500 mr-3 transition-colors"></i>
-                                <span class="text-sm font-medium text-gray-800 dark:text-gray-200">{{ $catCarrera->nombre }}</span>
+
+                <div>
+                    <div class="flex items-center gap-4 px-6 pt-7 pb-5 pr-16">
+                        <div
+                            class="flex items-center justify-center flex-shrink-0 w-16 h-16 text-2xl rounded-2xl bg-indigo-50 dark:bg-indigo-900/40 text-app-mid dark:text-app-light ring-4 ring-indigo-50 dark:ring-gray-700">
+                            <i class="fa-solid fa-clipboard-list"></i>
+                        </div>
+                        <div class="min-w-0">
+                            <h3 id="list-careers-modal-title"
+                                class="text-2xl font-medium leading-tight text-slate-900 dark:text-white">Catálogo de carreras</h3>
+                            <p class="text-sm text-slate-500 dark:text-gray-400">{{ count($todasLasCarreras) }} carreras registradas.</p>
+                        </div>
+                    </div>
+
+                    <div class="px-6 pb-2">
+                    <div class="max-h-96 overflow-y-auto custom-scrollbar space-y-2 pr-1">
+                        @forelse ($todasLasCarreras as $catCarrera)
+                            <div class="flex items-center justify-between gap-3 p-3 bg-slate-50 dark:bg-gray-800/60 rounded-2xl border border-transparent hover:border-app-mid/40 transition-colors group">
+                                <div class="flex items-center min-w-0">
+                                    <div class="flex items-center justify-center flex-shrink-0 w-9 h-9 mr-3 rounded-xl bg-indigo-50 dark:bg-indigo-900/40 text-app-mid dark:text-app-light">
+                                        <i class="fas fa-graduation-cap"></i>
+                                    </div>
+                                    <span class="text-sm font-medium truncate text-slate-800 dark:text-gray-200">{{ $catCarrera->nombre }}</span>
+                                </div>
+                                <span class="text-[11px] font-semibold text-slate-500 dark:text-gray-300 bg-white dark:bg-gray-700 px-2 py-0.5 rounded-full flex-shrink-0">ID {{ $catCarrera->id }}</span>
                             </div>
-                            <span class="text-xs font-bold text-gray-400 bg-gray-100 dark:bg-gray-700 px-2 py-1 rounded-md">ID: {{ $catCarrera->id }}</span>
-                        </div>
-                    @empty
-                        <div class="text-center py-8">
-                            <i class="fas fa-box-open fa-3x text-gray-300 dark:text-gray-600 mb-3"></i>
-                            <p class="text-sm text-gray-500 dark:text-gray-400">El catálogo está vacío.</p>
-                        </div>
-                    @endforelse
+                        @empty
+                            <div class="py-8 text-center">
+                                <i class="mb-3 text-slate-300 fas fa-box-open fa-3x dark:text-gray-600"></i>
+                                <p class="text-sm text-slate-500 dark:text-gray-400">El catálogo está vacío.</p>
+                            </div>
+                        @endforelse
+                    </div>
+                </div>
+
+                    <div class="px-6 pt-5 pb-6">
+                    <button type="button" onclick="toggleModal('list-careers-modal')"
+                        class="btn-g w-full h-[50px] rounded-full text-base font-medium text-white border border-app-dark hover:opacity-90 transition">
+                        Cerrar
+                    </button>
+                </div>
                 </div>
             </div>
-            
-            <div class="bg-white dark:bg-gray-800 px-6 py-4 border-t border-gray-100 dark:border-gray-700 flex justify-end">
-                <button type="button" class="inline-flex justify-center rounded-lg border border-gray-300 dark:border-gray-600 shadow-sm px-6 py-2 bg-white dark:bg-gray-800 text-sm font-medium text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors" onclick="toggleModal('list-careers-modal')">
-                    Cerrar
-                </button>
-            </div>
-            
         </div>
     </div>
-</div>
 
-<div id="add-career-modal" class="hidden fixed inset-0 z-50 overflow-y-auto backdrop-blur-sm transition-opacity duration-300" aria-labelledby="modal-title" role="dialog" aria-modal="true">
-    <div class="flex items-end justify-center min-h-screen py-4 px-4 items-center text-center sm:block sm:p-0">
-        <div class="fixed inset-0 bg-gray-900 bg-opacity-75 transition-opacity" onclick="toggleModal('add-career-modal')"></div>
-        <span class="hidden sm:inline-block sm:align-middle sm:h-screen">&#8203;</span>
-        
-        <div class="inline-block align-bottom bg-white dark:bg-gray-800 rounded-[1.5rem] text-left overflow-hidden shadow-xl transform transition-all sm:my-8 sm:align-middle sm:max-w-lg w-full">
-            
-            <form action="" method="POST">
-                @csrf
-                
-                <div class="bg-white dark:bg-gray-800 px-4 pt-5 pb-4 sm:p-6 sm:pb-4">
-                    <h3 class="text-lg font-medium text-gray-900 dark:text-white mb-4 flex items-center">
-                        <div class="h-8 w-8 bg-indigo-100 text-indigo-600 rounded-lg flex items-center justify-center mr-3">
+    {{-- ===== MODAL: AGREGAR CARRERA A UNA UNIVERSIDAD ===== --}}
+    <div id="add-career-modal" class="hidden fixed inset-0 z-50 overflow-y-auto" aria-labelledby="add-career-modal-title" role="dialog"
+        aria-modal="true">
+        <div class="fixed inset-0 bg-gray-900/60 backdrop-blur-sm" aria-hidden="true"
+            onclick="toggleModal('add-career-modal')"></div>
+
+        <div class="relative flex items-end sm:items-center justify-center min-h-full p-4 pointer-events-none">
+            <div
+                class="pointer-events-auto relative w-full sm:max-w-lg bg-[#fcfcff] dark:bg-[#1e2235] rounded-[2rem] shadow-2xl overflow-hidden fade-in">
+
+                <button type="button" onclick="toggleModal('add-career-modal')" title="Cerrar"
+                    class="absolute z-10 flex items-center justify-center w-10 h-10 rounded-full border-2 border-app-mid text-app-mid dark:text-app-light dark:border-app-light top-4 right-4 hover:bg-indigo-50 dark:hover:bg-gray-700 transition">
+                    <i class="fas fa-times"></i>
+                </button>
+
+                <form action="" method="POST">
+                    @csrf
+                    <div class="flex items-center gap-4 px-6 pt-7 pb-5 pr-16">
+                        <div
+                            class="flex items-center justify-center flex-shrink-0 w-16 h-16 text-2xl rounded-2xl bg-indigo-50 dark:bg-indigo-900/40 text-app-mid dark:text-app-light ring-4 ring-indigo-50 dark:ring-gray-700">
                             <i class="fas fa-graduation-cap"></i>
                         </div>
-                        Nueva Carrera
-                    </h3>
-                    
-                    <div class="space-y-4">
+                        <div class="min-w-0">
+                            <h3 id="add-career-modal-title"
+                                class="text-2xl font-medium leading-tight text-slate-900 dark:text-white">Nueva carrera</h3>
+                            <p class="text-sm text-slate-500 dark:text-gray-400">Agrégala directamente a una universidad.</p>
+                        </div>
+                    </div>
+
+                    <div class="px-6 pb-2 space-y-4">
                         <div>
-                            <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">Agregando a la Universidad:</label>
-                            
+                            <label class="block mb-1.5 text-xs font-medium text-slate-500 dark:text-gray-400">Agregando a la universidad</label>
                             <input type="hidden" name="universidad_id" id="hidden_universidad_id" value="">
-                            
-                            <select id="display_universidad_id" class="mt-1 block w-full rounded-md border-gray-300 dark:border-gray-600 bg-gray-100 dark:bg-gray-800 text-gray-500 dark:text-gray-400 shadow-sm p-2 border cursor-not-allowed" disabled>
-                                @foreach($universidades as $uni)
+                            <select id="display_universidad_id" class="block w-full h-[46px] px-4 rounded-xl border border-slate-200 dark:border-gray-600 bg-slate-50 dark:bg-gray-800/60 text-sm text-slate-800 dark:text-gray-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-app-mid focus:border-transparent transition opacity-70 cursor-not-allowed" disabled>
+                                @foreach ($universidades as $uni)
                                     <option value="{{ $uni->id }}">{{ $uni->nombre }}</option>
                                 @endforeach
                             </select>
                         </div>
-
                         <div>
-                            <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mt-4">Nombre de la Carrera</label>
-                            <input type="text" id="nombre_carrera_input" name="nombre" class="mt-1 block w-full rounded-md border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-white shadow-sm p-2 border focus:ring-indigo-500 focus:border-indigo-500" placeholder="Ej. Ingeniería en Sistemas" required>
+                            <label class="block mb-1.5 text-xs font-medium text-slate-500 dark:text-gray-400" for="nombre_carrera_input">Nombre de la carrera <span class="text-red-500">*</span></label>
+                            <input type="text" id="nombre_carrera_input" name="nombre" class="block w-full h-[46px] px-4 rounded-xl border border-slate-200 dark:border-gray-600 bg-slate-50 dark:bg-gray-800/60 text-sm text-slate-800 dark:text-gray-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-app-mid focus:border-transparent transition" placeholder="Ej. Ingeniería en Sistemas" required>
                         </div>
                     </div>
-                </div>
-                
-                <div class="bg-gray-50 dark:bg-gray-700 px-4 py-3 sm:flex sm:flex-row-reverse">
-                    <button type="submit" class="w-full inline-flex justify-center rounded-md border border-transparent shadow-sm px-4 py-2 bg-indigo-600 text-base font-medium text-white hover:bg-indigo-700 sm:ml-3 sm:w-auto sm:text-sm transition transform hover:-translate-y-0.5">
-                        Guardar
-                    </button>
-                    <button type="button" class="mt-3 w-full inline-flex justify-center rounded-md border border-gray-300 dark:border-gray-600 shadow-sm px-4 py-2 bg-white dark:bg-gray-800 text-base font-medium text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700 sm:mt-0 sm:ml-3 sm:w-auto sm:text-sm" onclick="toggleModal('add-career-modal')">
-                        Cancelar
-                    </button>
-                </div>
-            </form>
+
+                    <div class="flex flex-col-reverse sm:flex-row gap-3 px-6 pt-5 pb-6">
+                        <button type="button" onclick="toggleModal('add-career-modal')"
+                            class="w-full sm:flex-1 h-[50px] shrink-0 rounded-full border border-app-dark/70 dark:border-gray-500 text-base font-medium text-slate-800 dark:text-gray-200 hover:bg-slate-50 dark:hover:bg-gray-700 transition">
+                            Cancelar
+                        </button>
+                        <button type="submit"
+                            class="btn-g w-full sm:flex-1 h-[50px] shrink-0 rounded-full text-base font-medium text-white border border-app-dark hover:opacity-90 transition">
+                            Guardar
+                        </button>
+                    </div>
+                </form>
+            </div>
         </div>
     </div>
-</div>
 
-<script>
-    let currentActiveUniId = '{{ $activeUniId }}';
 
-    function toggleModal(id) { document.getElementById(id).classList.toggle("hidden"); }
+    <script>
+        let currentActiveUniId = '{{ $activeUniId }}';
 
-    function openAssignCareerModal() {
-        // Asignamos el ID de la universidad activa al input oculto
-        document.getElementById('hidden_assign_uni_id').value = currentActiveUniId;
-        
-        // Abrimos el modal de asignación
-        toggleModal('assign-career-modal');
-    }
-    
-    // --- LÓGICA DE CAMBIO DE PESTAÑAS Y URL ---
-    function switchTab(uniId, uniName) {
-        // 1. Ocultar todos los grids
-        currentActiveUniId = uniId; 
+        function toggleModal(id) {
+            document.getElementById(id).classList.toggle("hidden");
+        }
 
-        // 2. Ocultar todos los grids
-        document.querySelectorAll('.grid-content').forEach(el => el.classList.add('hidden'));
-        
-        // 3. Mostrar el seleccionado
-        const selectedGrid = document.getElementById('grid-' + uniId);
-        if(selectedGrid) selectedGrid.classList.remove('hidden');
+        function openAssignCareerModal() {
+            // Asignamos el ID de la universidad activa al input oculto
+            document.getElementById('hidden_assign_uni_id').value = currentActiveUniId;
+            toggleModal('assign-career-modal');
+        }
 
-        // 3. Actualizar etiqueta de "Mostrando:"
-        document.getElementById('current-uni-label').textContent = uniName;
+        // --- CAMBIO DE UNIVERSIDAD Y URL ---
+        // Recibe el botón y lee sus data-* (evita romper el JS con comillas en los nombres)
+        function switchTab(btn) {
+            const uniId = btn.dataset.id;
+            const uniName = btn.dataset.nombre;
+            currentActiveUniId = uniId;
 
-        // 4. Resetear estilos de todos los botones del sidebar
-        document.querySelectorAll('.uni-tab-btn').forEach(btn => {
-            btn.classList.remove('bg-indigo-50', 'dark:bg-indigo-900/30', 'border-indigo-200', 'dark:border-indigo-800');
-            btn.classList.add('hover:bg-gray-50', 'dark:hover:bg-gray-700', 'border-transparent');
-            
-            // Textos e iconos
-            const h4 = btn.querySelector('h4');
-            if(h4) { h4.classList.remove('font-bold', 'text-gray-800', 'dark:text-gray-200'); h4.classList.add('font-semibold', 'text-gray-700', 'dark:text-gray-300'); }
-            
-            const icon = btn.querySelector('i.fa-chevron-right');
-            if(icon) { icon.classList.remove('opacity-100'); icon.classList.add('opacity-0', 'group-hover:opacity-100'); }
+            // 1. Ocultar todos los grids y mostrar el seleccionado
+            document.querySelectorAll('.grid-content').forEach(el => el.classList.add('hidden'));
+            const selectedGrid = document.getElementById('grid-' + uniId);
+            if (selectedGrid) selectedGrid.classList.remove('hidden');
+
+            // 2. Etiqueta "Mostrando:"
+            document.getElementById('current-uni-label').textContent = uniName;
+
+            // 3. Resetear estilos de todos los botones
+            document.querySelectorAll('.uni-tab-btn').forEach(b => {
+                b.classList.remove('bg-indigo-50', 'dark:bg-indigo-900/30', 'border-indigo-200', 'dark:border-indigo-800');
+                b.classList.add('hover:bg-slate-50', 'dark:hover:bg-gray-700', 'border-transparent');
+
+                const h4 = b.querySelector('h4');
+                if (h4) {
+                    h4.classList.remove('font-bold', 'text-slate-800', 'dark:text-gray-200');
+                    h4.classList.add('font-semibold', 'text-slate-700', 'dark:text-gray-300');
+                }
+                const icon = b.querySelector('i.fa-chevron-right');
+                if (icon) {
+                    icon.classList.remove('opacity-100');
+                    icon.classList.add('opacity-0', 'group-hover:opacity-100');
+                }
+            });
+
+            // 4. Estilos de "activo" en el seleccionado
+            btn.classList.remove('hover:bg-slate-50', 'dark:hover:bg-gray-700', 'border-transparent');
+            btn.classList.add('bg-indigo-50', 'dark:bg-indigo-900/30', 'border-indigo-200', 'dark:border-indigo-800');
+            const h4Active = btn.querySelector('h4');
+            if (h4Active) {
+                h4Active.classList.remove('font-semibold', 'text-slate-700', 'dark:text-gray-300');
+                h4Active.classList.add('font-bold', 'text-slate-800', 'dark:text-gray-200');
+            }
+            const iconActive = btn.querySelector('i.fa-chevron-right');
+            if (iconActive) {
+                iconActive.classList.remove('opacity-0', 'group-hover:opacity-100');
+                iconActive.classList.add('opacity-100');
+            }
+
+            // 5. Actualizar URL sin recargar
+            if (history.pushState) {
+                const newUrl = new URL(window.location);
+                newUrl.searchParams.set('uni_id', uniId);
+                window.history.pushState({
+                    path: newUrl.href
+                }, '', newUrl.href);
+            }
+
+            // 6. Reaplicar el buscador de carreras
+            filterCareers();
+
+            // 7. En móvil, cerrar el panel al seleccionar
+            if (window.innerWidth < 1280) toggleUniPanel();
+        }
+
+        function toggleUniPanel() {
+            const panel = document.getElementById('uni-panel');
+            const backdrop = document.getElementById('uni-backdrop');
+            const closed = '-translate-x-[115%]';
+
+            if (panel.classList.contains(closed)) {
+                panel.classList.remove(closed);
+                backdrop.classList.remove('hidden');
+            } else {
+                panel.classList.add(closed);
+                backdrop.classList.add('hidden');
+            }
+        }
+
+        // --- BUSCADORES (en el navegador) ---
+        function filterCareers() {
+            const q = (document.getElementById('career-search').value || '').trim().toLowerCase();
+            document.querySelectorAll('.career-card').forEach(card => {
+                card.classList.toggle('hidden', !card.dataset.nombre.includes(q));
+            });
+        }
+
+        function filterUnis() {
+            const q = (document.getElementById('uni-filter').value || '').trim().toLowerCase();
+            document.querySelectorAll('.uni-tab-btn').forEach(b => {
+                b.classList.toggle('hidden', !b.dataset.nombre.toLowerCase().includes(q));
+            });
+        }
+
+        document.addEventListener("DOMContentLoaded", function() {
+            document.getElementById('career-search').addEventListener('input', filterCareers);
+            document.getElementById('uni-filter').addEventListener('input', filterUnis);
+
+            new TomSelect("#select-carrera", {
+                create: false, // el usuario no puede inventar carreras que no existen
+                sortField: {
+                    field: "text",
+                    direction: "asc"
+                },
+                placeholder: "Busca o elige una carrera...",
+                dropdownParent: 'body'
+            });
         });
+    </script>
 
-        // 5. Aplicar estilos de "Activo" al botón seleccionado
-        const activeBtn = document.getElementById('tab-btn-' + uniId);
-        if(activeBtn) {
-            activeBtn.classList.remove('hover:bg-gray-50', 'dark:hover:bg-gray-700', 'border-transparent');
-            activeBtn.classList.add('bg-indigo-50', 'dark:bg-indigo-900/30', 'border-indigo-200', 'dark:border-indigo-800');
-            
-            const h4Active = activeBtn.querySelector('h4');
-            if(h4Active) { h4Active.classList.remove('font-semibold', 'text-gray-700', 'dark:text-gray-300'); h4Active.classList.add('font-bold', 'text-gray-800', 'dark:text-gray-200'); }
-            
-            const iconActive = activeBtn.querySelector('i.fa-chevron-right');
-            if(iconActive) { iconActive.classList.remove('opacity-0', 'group-hover:opacity-100'); iconActive.classList.add('opacity-100'); }
+    <style>
+        /* ===== Tom Select con el estilo del panel ===== */
+        .ts-wrapper .ts-control {
+            border: 1px solid #e2e8f0 !important;
+            border-radius: 0.75rem !important;
+            padding: 0.7rem 1rem !important;
+            min-height: 46px;
+            box-shadow: none !important;
+            background-color: #f8fafc !important;
+            color: #1e293b !important;
+            font-size: 0.875rem !important;
         }
 
-        // 6. ACTUALIZAR URL SIN RECARGAR PÁGINA
-        if (history.pushState) {
-            const newUrl = new URL(window.location);
-            newUrl.searchParams.set('uni_id', uniId);
-            window.history.pushState({path: newUrl.href}, '', newUrl.href);
+        .ts-wrapper.focus .ts-control {
+            border-color: #4f46e5 !important;
+            box-shadow: 0 0 0 2px rgba(79, 70, 229, .35) !important;
         }
 
-        // 7. En móvil, cerrar panel al seleccionar
-        if(window.innerWidth < 1280) toggleUniPanel();
-    }
-
-    function toggleUniPanel() {
-        const panel = document.getElementById('uni-panel');
-        const backdrop = document.getElementById('uni-backdrop');
-        
-        if (panel.classList.contains('-translate-x-full')) {
-            panel.classList.remove('-translate-x-full');
-            backdrop.classList.remove('hidden');
-        } else {
-            panel.classList.add('-translate-x-full');
-            backdrop.classList.add('hidden');
+        .ts-dropdown {
+            z-index: 99999 !important;
+            border: 1px solid #e2e8f0 !important;
+            border-radius: 0.75rem !important;
+            margin-top: 4px;
+            overflow: hidden;
+            box-shadow: 0 10px 25px -5px rgba(0, 0, 0, .15) !important;
+            background-color: #ffffff !important;
+            color: #334155 !important;
+            font-size: 0.875rem !important;
         }
-    }
 
-    document.addEventListener("DOMContentLoaded", function() {
-        new TomSelect("#select-carrera", {
-            create: false, // false para que el usuario no pueda inventar carreras que no existen
-            sortField: {
-                field: "text",
-                direction: "asc" // Ordena alfabéticamente la lista
-            },
-            placeholder: "Busca o elige una carrera...",
-            dropdownParent: 'body'
-        });
-    });
-</script>
+        .ts-dropdown .ts-dropdown-content {
+            max-height: 350px !important;
+        }
 
-<style>
-    .ts-dropdown .ts-dropdown-content {
-        max-height: 350px !important; /* Puedes subir este número si quieres que sea aún más larga */
-    }
-    /* 1. MODO CLARO (Por defecto) */
-    .ts-wrapper .ts-control {
-        border-color: #d1d5db !important; /* border-gray-300 */
-        border-radius: 0.375rem !important; /* rounded-md */
-        padding: 0.5rem 0.75rem !important; /* py-2 px-3 */
-        box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.05) !important; /* shadow-sm */
-        background-color: #ffffff !important; /* bg-white */
-        color: #374151 !important; /* text-gray-700 */
-        font-size: 0.875rem !important; /* text-sm */
-    }
+        .ts-dropdown .option:hover,
+        .ts-dropdown .active {
+            background-color: #eef2ff !important;
+            color: #4f46e5 !important;
+        }
 
-    /* Estado Focus (Cuando haces clic) */
-    .ts-wrapper.focus .ts-control {
-        border-color: #6366f1 !important; /* border-indigo-500 */
-        box-shadow: 0 0 0 1px #6366f1 !important; /* ring-indigo-500 */
-    }
+        /* Modo oscuro */
+        .dark .ts-wrapper .ts-control {
+            border-color: #4b5563 !important;
+            background-color: rgba(31, 41, 55, .6) !important;
+            color: #f3f4f6 !important;
+        }
 
-    /* Menú Desplegable */
-    .ts-dropdown {
-        z-index: 99999 !important;
-        border-color: #d1d5db !important;
-        border-radius: 0.375rem !important;
-        box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1) !important;
-        background-color: #ffffff !important;
-        color: #374151 !important;
-        font-size: 0.875rem !important;
-    }
+        .dark .ts-wrapper .ts-control>input {
+            color: #ffffff !important;
+        }
 
-    /* Opciones al pasar el mouse */
-    .ts-dropdown .option:hover, 
-    .ts-dropdown .active {
-        background-color: #e0e7ff !important; /* bg-indigo-100 */
-        color: #4f46e5 !important; /* text-indigo-600 */
-    }
+        .dark .ts-dropdown {
+            border-color: #4b5563 !important;
+            background-color: #1f2937 !important;
+            color: #e5e7eb !important;
+        }
 
-    /* 2. MODO OSCURO (Cuando el <html> o <body> tiene la clase .dark) */
-    .dark .ts-wrapper .ts-control {
-        border-color: #4b5563 !important; /* dark:border-gray-600 */
-        background-color: #374151 !important; /* dark:bg-gray-700 */
-        color: #f3f4f6 !important; /* dark:text-gray-100 */
-    }
-    
-    /* Color del texto que el usuario escribe en modo oscuro */
-    .dark .ts-wrapper .ts-control > input {
-        color: #ffffff !important; 
-    }
-
-    /* Menú desplegable en modo oscuro */
-    .dark .ts-dropdown {
-        border-color: #4b5563 !important;
-        background-color: #374151 !important;
-        color: #e5e7eb !important;
-    }
-
-    /* Opciones al pasar el mouse en modo oscuro */
-    .dark .ts-dropdown .option:hover, 
-    .dark .ts-dropdown .active {
-        background-color: #1f2937 !important; /* dark:bg-gray-800 */
-        color: #818cf8 !important; /* dark:text-indigo-400 */
-    }
-</style>
-
+        .dark .ts-dropdown .option:hover,
+        .dark .ts-dropdown .active {
+            background-color: #1e2235 !important;
+            color: #818cf8 !important;
+        }
+    </style>
 @endsection
