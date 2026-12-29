@@ -1,40 +1,37 @@
-<body>
-  <table cellpadding="0" cellspacing="0" width="100%" style="font-family: Arial, sans-serif; background-color: #ffffff; padding: 20px;">
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <title>Código de recuperación - LaU</title>
+</head>
+<body style="margin: 0; padding: 24px; background-color: #f4f4f6; font-family: Arial, sans-serif; color: #1c1c1e;">
+  <table cellpadding="0" cellspacing="0" width="100%" style="max-width: 520px; margin: 0 auto; background-color: #ffffff; border-radius: 12px; border: 1px solid #e5e5ea; padding: 32px 24px;">
     <tr>
       <td align="center">
-        <table cellpadding="0" cellspacing="0" width="600" style="border: 1px solid #dddddd; padding: 20px; text-align: center;">
-          <tr>
-            <td>
-              <img src="https://res.cloudinary.com/dj848z4er/image/upload/v1748745136/tokhsr71m0thpsjaduyc.png" alt="LOGO" width="110" height="45" style="margin-bottom: 20px;">
-            </td>
-          </tr>
-          <tr>
-            <td>
-              <h2 style="margin-bottom: 10px;">Recuperación de contraseña</h2>
-              <p style="font-size: 16px; margin-bottom: 20px;">
-                Hola👋, estás intentando recuperar tu contraseña.<br>
-                Tu código de verificación es:
-              </p>
-              <p style="background-color: #0f02a4; color: #ffffff; font-size: 24px; padding: 12px 24px; display: inline-block; border-radius: 10px; margin-bottom: 20px;">
-                {{ $codigo }}
-              </p>
-              <p style="font-size: 16px; margin-bottom: 20px;">No compartas este código con terceros.</p>
-              <hr style="border: none; border-top: 1px solid #0f02a4; margin: 20px auto; width: 80%;">
-              <p style="font-size: 14px; color: #555555;">
-                Si no reconoces esta acción, puedes ignorar este mensaje.
-              </p>
-              <p style="font-size: 14px; color: #555555;">
-                Saludos, <br>
-                El equipo de la doble S
-              </p>
-              <hr style="border: none; border-top: 0.5px solid #0f02a4; margin: 20px auto; width: 60%;">
-              <p style="font-size: 12px; color: #555555;">
-                Este mensaje fue enviado a <a href="mailto:{{ $email }}" style="color: #555555; text-decoration: underline;">{{ $email }}</a>
-              </p>
-            </td>
-          </tr>
-        </table>
+        <h2 style="margin: 0 0 12px 0; font-size: 20px; color: #1c1c1e;">Recuperación de contraseña</h2>
+        <p style="margin: 0 0 24px 0; font-size: 15px; line-height: 1.5; color: #4a4a4f;">
+          Usa el siguiente código para restablecer tu contraseña en <strong>LaU</strong>:
+        </p>
+
+        <div style="display: inline-block; background-color: #8A2BE2; color: #ffffff; font-size: 28px; font-weight: bold; letter-spacing: 6px; padding: 14px 28px; border-radius: 10px; margin-bottom: 24px;">
+          {{ $codigo }}
+        </div>
+
+        <p style="margin: 0 0 8px 0; font-size: 13px; color: #6e6e73;">
+          No compartas este código con nadie.
+        </p>
+        <p style="margin: 0 0 20px 0; font-size: 13px; color: #6e6e73;">
+          Si no solicitaste este cambio, puedes ignorar este correo.
+        </p>
+
+        @isset($email)
+          <hr style="border: none; border-top: 1px solid #e5e5ea; margin: 20px 0;">
+          <p style="margin: 0; font-size: 12px; color: #8e8e93;">
+            Enviado a {{ $email }}
+          </p>
+        @endisset
       </td>
     </tr>
   </table>
 </body>
+</html>
