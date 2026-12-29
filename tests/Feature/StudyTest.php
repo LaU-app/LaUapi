@@ -115,7 +115,7 @@ class StudyTest extends TestCase
         $this->getJson('/api/pomodoro/leaderboard')->assertJsonCount(0, 'data.entries')->assertJsonPath('data.me', null);
         $this->putJson('/api/pomodoro/preferences', ['ranking_public' => true])->assertOk();
         $response = $this->getJson('/api/pomodoro/leaderboard')->assertOk()->assertJsonPath('data.entries.0.username', 'ana')->assertJsonPath('data.me.position', 1);
-        $this->assertEqualsCanonicalizing(['id', 'username', 'avatar', 'seconds', 'position'], array_keys($response->json('data.entries.0')));
+        $this->assertEqualsCanonicalizing(['id', 'username', 'avatar', 'retrato', 'seconds', 'position'], array_keys($response->json('data.entries.0')));
         $this->putJson('/api/pomodoro/preferences', ['ranking_public' => false])->assertOk();
         Sanctum::actingAs($this->user('bea'));
         $this->getJson('/api/pomodoro/leaderboard?period=month')->assertJsonCount(0, 'data.entries');
@@ -186,7 +186,7 @@ class StudyTest extends TestCase
 
     public function test_study_endpoints_require_authentication(): void
     {
-        foreach (['stats', 'preferences', 'leaderboard', 'active', 'sessions'] as $path) {
+        foreach (['stats', 'preferences', 'leaderboard', 'active', 'sessions', 'calendar', 'now'] as $path) {
             $this->getJson('/api/pomodoro/'.$path)->assertUnauthorized();
         }
     }
@@ -234,5 +234,78 @@ class StudyTest extends TestCase
         }
         Sanctum::actingAs($user);
         $this->getJson('/api/pomodoro/leaderboard')->assertJsonCount(50, 'data.entries')->assertJsonPath('data.entries.0.username', 'student_0')->assertJsonPath('data.me.position', 51);
+    }
+
+    public function test_daily_goal_defaults_persists_and_validates(): void
+    {
+        Sanctum::actingAs($this->user());
+        $this->getJson('/api/pomodoro/preferences')->assertJsonPath('data.daily_goal_minutes', 50);
+        $this->putJson('/api/pomodoro/preferences', ['daily_goal_minutes' => 120])->assertOk()->assertJsonPath('data.daily_goal_minutes', 120)->assertJsonPath('data.focus_minutes', 25);
+        foreach ([9, 721, 'mucho', null] as $goal) {
+            $this->putJson('/api/pomodoro/preferences', ['daily_goal_minutes' => $goal])->assertUnprocessable();
+        }
+        $this->getJson('/api/pomodoro/preferences')->assertJsonPath('data.daily_goal_minutes', 120);
+    }
+
+    public function test_calendar_returns_own_days_and_groups_time_by_task(): void
+    {
+        Sanctum::actingAs($this->user());
+        $task = $this->postJson('/api/tasks', ['uuid_cliente' => (string) Str::uuid(), 'title' => 'Parcial'])->json('data');
+        $this->travelTo(CarbonImmutable::parse('2026-09-07 14:00:00', 'UTC'));
+        $this->complete($this->start($task['id']), 900);
+        $this->complete($this->start(), 300);
+        $this->travelTo(CarbonImmutable::parse('2026-09-08 14:00:00', 'UTC'));
+        $this->complete($this->start($task['id']), 600);
+        $this->putJson('/api/tasks/'.$task['id'], ['title' => 'Parcial 2'])->assertOk();
+        $data = $this->getJson('/api/pomodoro/calendar?weeks=4')->assertOk()->json('data');
+        $this->assertSame(['2026-09-07' => 1200, '2026-09-08' => 600], $data['days']);
+        $this->assertSame(['2026-08-17', '2026-09-08'], [$data['from'], $data['to']]);
+        $this->assertSame([['task_id' => $task['id'], 'title' => 'Parcial 2', 'seconds' => 1500, 'sessions' => 2], ['task_id' => null, 'title' => null, 'seconds' => 300, 'sessions' => 1]], $data['top']);
+        $this->getJson('/api/pomodoro/calendar?weeks=60')->assertUnprocessable();
+        Sanctum::actingAs($this->user('bea'));
+        $this->getJson('/api/pomodoro/calendar')->assertJsonPath('data.days', [])->assertJsonPath('data.top', []);
+    }
+
+    public function test_focusing_now_counts_other_people_without_saying_who(): void
+    {
+        [$ana, $bea, $caro] = [$this->user(), $this->user('bea'), $this->user('caro')];
+        Sanctum::actingAs($ana);
+        $this->start();
+        $this->assertSame(['others' => 0], $this->getJson('/api/pomodoro/now')->assertOk()->json('data'));
+        Sanctum::actingAs($bea);
+        $session = $this->start();
+        Sanctum::actingAs($caro);
+        $this->assertSame(['others' => 2], $this->getJson('/api/pomodoro/now')->json('data'));
+        // Bea termina; el de Ana quedó abierto y deja de contar a los 35 minutos
+        Sanctum::actingAs($bea);
+        $this->postJson('/api/pomodoro/cancel', ['session_uuid' => $session['uuid_cliente']])->assertOk();
+        Sanctum::actingAs($caro);
+        $this->travel(34)->minutes();
+        $this->getJson('/api/pomodoro/now')->assertJsonPath('data.others', 1);
+        $this->travel(2)->minutes();
+        $this->getJson('/api/pomodoro/now')->assertJsonPath('data.others', 0);
+    }
+
+    public function test_agenda_lists_open_tasks_by_date_and_priority_then_the_latest_closed(): void
+    {
+        Sanctum::actingAs($this->user());
+        $crear = fn (string $title, array $mas = []) => $this->postJson('/api/tasks', ['uuid_cliente' => (string) Str::uuid(), 'title' => $title, ...$mas])->assertOk()->json('data');
+        $crear('Sin fecha');
+        $crear('Viernes', ['due_date' => '2026-09-11T18:00:00Z']);
+        $crear('Mañana media', ['due_date' => '2026-09-09T18:00:00Z', 'priority' => 'medium']);
+        $crear('Mañana alta', ['due_date' => '2026-09-09T18:00:00Z', 'priority' => 'high']);
+        foreach (['Lista vieja', 'Lista nueva'] as $title) {
+            $t = $crear($title, ['due_date' => '2026-09-01T18:00:00Z']);
+            $this->putJson('/api/tasks/'.$t['id'], ['status' => 'completed'])->assertOk();
+            $this->travel(1)->minutes();
+        }
+        $orden = fn (string $q) => array_column($this->getJson('/api/tasks?sort_by=agenda'.$q)->assertOk()->json('data.data'), 'title');
+        $abiertas = ['Mañana alta', 'Mañana media', 'Viernes', 'Sin fecha'];
+        $this->assertSame([...$abiertas, 'Lista nueva', 'Lista vieja'], $orden(''));
+        $this->assertSame($abiertas, $orden('&status=open'));
+        $this->assertSame(['Lista nueva', 'Lista vieja'], $orden('&status=closed'));
+        // Se puede desmarcar: vuelve a estar abierta y sin fecha de cierre
+        $this->putJson('/api/tasks/'.$t['id'], ['status' => 'pending'])->assertOk()->assertJsonPath('data.completed_at', null);
+        $this->assertSame('Lista nueva', $orden('&status=open')[0]);
     }
 }

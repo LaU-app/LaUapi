@@ -3,7 +3,9 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\Mesa;
 use App\Models\User;
+use App\Services\Mesas\MesaService;
 use App\Services\StudyRealtime;
 use App\Services\StudySessionService;
 use App\Services\StudyStatistics;
@@ -14,6 +16,8 @@ use Illuminate\Validation\Rule;
 
 class StudyController extends Controller
 {
+    public function __construct(private MesaService $mesas) {}
+
     private function respond($data)
     {
         return response()->json(['success' => true, 'data' => $data, 'server_now' => now()->toISOString()])->header('Cache-Control', 'private, no-store');
@@ -23,7 +27,7 @@ class StudyController extends Controller
     {
         $p = $request->user()->studyPreference()->first();
 
-        return $this->respond($p ?? ['focus_minutes' => 25, 'short_break_minutes' => 5, 'long_break_minutes' => 15, 'cycles_before_long_break' => 4, 'ranking_public' => false]);
+        return $this->respond($p ?? ['focus_minutes' => 25, 'short_break_minutes' => 5, 'long_break_minutes' => 15, 'cycles_before_long_break' => 4, 'daily_goal_minutes' => 50, 'ranking_public' => false]);
     }
 
     public function updatePreferences(Request $request, StudyRealtime $realtime)
@@ -33,6 +37,7 @@ class StudyController extends Controller
             'short_break_minutes' => 'sometimes|required|integer|between:1,30',
             'long_break_minutes' => 'sometimes|required|integer|between:1,60',
             'cycles_before_long_break' => 'sometimes|required|integer|between:1,12',
+            'daily_goal_minutes' => 'sometimes|required|integer|between:10,720',
             'ranking_public' => 'sometimes|required|boolean',
         ]);
         $preferences = DB::transaction(function () use ($request, $data) {
@@ -47,9 +52,14 @@ class StudyController extends Controller
 
     public function start(Request $request, StudySessionService $service, StudyRealtime $realtime)
     {
-        $data = $request->validate(['uuid_cliente' => 'required|uuid', 'task_id' => 'nullable|integer', 'activity' => 'nullable|string|max:255']);
+        $data = $request->validate(['uuid_cliente' => 'required|uuid', 'task_id' => 'nullable|integer', 'activity' => 'nullable|string|max:255', 'mesa' => 'nullable|string|max:6']);
+        $mesa = isset($data['mesa']) ? Mesa::where('codigo', $data['mesa'])->firstOrFail() : null;
+        if ($mesa) {
+            $this->mesas->lugar($mesa, $request->user());
+        }
 
-        $session = $service->start($request->user(), $data);
+        $session = $service->start($request->user(), $data, $mesa);
+        $this->mesas->alCambiarSesion($session);
         $realtime->notify($request->user(), ['timer', 'tasks']);
 
         return $this->respond($session);
@@ -64,6 +74,7 @@ class StudyController extends Controller
         ]);
 
         $session = $service->finish($request->user(), $data);
+        $this->mesas->alCambiarSesion($session);
         $realtime->notify($request->user(), ['timer', 'tasks', 'stats', 'ranking']);
 
         return $this->respond($session);
@@ -74,6 +85,7 @@ class StudyController extends Controller
         $data = $request->validate(['session_uuid' => 'required|uuid']);
 
         $session = $service->finish($request->user(), [...$data, 'status' => 'cancelled']);
+        $this->mesas->alCambiarSesion($session);
         $realtime->notify($request->user(), ['timer', 'tasks', 'stats']);
 
         return $this->respond($session);
@@ -87,6 +99,20 @@ class StudyController extends Controller
     public function stats(Request $request, StudyStatistics $stats)
     {
         return $this->respond($stats->summary($request->user()));
+    }
+
+    /** Los días estudiados, para el calendario, y en qué se fue el tiempo del último mes. */
+    public function calendar(Request $request, StudyStatistics $stats)
+    {
+        $data = $request->validate(['weeks' => 'sometimes|integer|between:4,53']);
+
+        return $this->respond($stats->calendar($request->user(), (int) ($data['weeks'] ?? 18)));
+    }
+
+    /** Cuánta gente más está en enfoque. Solo el número: quién estudia lo decide cada persona en el ranking. */
+    public function now(Request $request, StudyStatistics $stats)
+    {
+        return $this->respond(['others' => $stats->focusingNow($request->user())]);
     }
 
     public function history(Request $request)
@@ -125,15 +151,15 @@ class StudyController extends Controller
         if ($scope !== 'global') {
             $column = $scope === 'university' ? 'universidad_id' : 'carrera_id';
             if (! $user->$column) {
-                abort(422, 'Completa tu universidad o carrera en el perfil para usar este filtro.');
+                abort(422, 'Completá tu universidad o carrera en el perfil para usar este filtro.');
             }
             $totals->where('u.'.$column, $user->$column);
         }
         $totals->selectRaw('s.user_id, SUM(i.duration_seconds) as seconds')->groupBy('s.user_id');
         $ranked = DB::query()->fromSub($totals, 'totals')->selectRaw('user_id, seconds, ROW_NUMBER() OVER (ORDER BY seconds DESC, user_id ASC) as position');
         $rows = DB::query()->fromSub($ranked, 'ranking')->orderBy('position')->limit(50)->get();
-        $users = User::whereIn('id', $rows->pluck('user_id'))->get(['id', 'username', 'imagen'])->keyBy('id');
-        $entries = $rows->map(fn ($row) => ['id' => $row->user_id, 'username' => $users[$row->user_id]->username, 'avatar' => $users[$row->user_id]->imagen_url, 'seconds' => (int) $row->seconds, 'position' => (int) $row->position]);
+        $users = User::whereIn('id', $rows->pluck('user_id'))->get(['id', 'username', 'imagen', 'retrato'])->keyBy('id');
+        $entries = $rows->map(fn ($row) => ['id' => $row->user_id, 'username' => $users[$row->user_id]->username, 'avatar' => $users[$row->user_id]->imagen_url, 'retrato' => $users[$row->user_id]->retrato, 'seconds' => (int) $row->seconds, 'position' => (int) $row->position]);
         $me = DB::query()->fromSub($ranked, 'ranking')->where('user_id', $user->id)->first();
 
         return $this->respond(['entries' => $entries, 'me' => $me ? ['position' => (int) $me->position, 'seconds' => (int) $me->seconds] : null,

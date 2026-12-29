@@ -1,0 +1,66 @@
+<?php
+
+namespace App\Http\Controllers\Api;
+
+use App\Http\Controllers\Controller;
+use App\Models\User;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Mail;
+
+/**
+ * Recuperar la contraseña desde la app con un código por correo. Reutiliza la plantilla que ya existía
+ * para la web (emails.codigo). La respuesta es la misma exista o no la cuenta, para no revelar correos.
+ */
+class RecuperacionController extends Controller
+{
+    private const INTENTOS = 5;
+
+    public function solicitar(Request $request): JsonResponse
+    {
+        $email = mb_strtolower($request->validate(['email' => 'required|email|max:255'])['email']);
+        $user = User::where('email', $email)->first();
+        if ($user) {
+            $codigo = (string) random_int(100000, 999999);
+            Cache::put($this->llave($email), ['hash' => Hash::make($codigo), 'intentos' => 0], now()->addMinutes(config('foro.recuperacion_minutos')));
+            try {
+                Mail::send('emails.codigo', ['codigo' => $codigo], fn ($m) => $m->to($user->email)->subject('Tu código para volver a LaU'));
+            } catch (\Throwable $e) {
+                report($e);
+
+                return response()->json(['success' => false, 'message' => 'No pudimos enviar el correo. Probá de nuevo en unos minutos.'], 503);
+            }
+        }
+
+        return response()->json(['success' => true, 'message' => 'Si ese correo tiene cuenta, te mandamos un código. Vence en '.config('foro.recuperacion_minutos').' minutos.']);
+    }
+
+    public function restablecer(Request $request): JsonResponse
+    {
+        $datos = $request->validate(['email' => 'required|email', 'codigo' => 'required|digits:6', 'password' => 'required|string|min:8|confirmed']);
+        $email = mb_strtolower($datos['email']);
+        $guardado = Cache::get($this->llave($email));
+        $user = User::where('email', $email)->first();
+
+        if (! $guardado || ! $user || $guardado['intentos'] >= self::INTENTOS || ! Hash::check($datos['codigo'], $guardado['hash'])) {
+            if ($guardado) {
+                Cache::put($this->llave($email), ['hash' => $guardado['hash'], 'intentos' => $guardado['intentos'] + 1], now()->addMinutes(config('foro.recuperacion_minutos')));
+            }
+
+            return response()->json(['success' => false, 'message' => 'El código no es válido o ya venció. Pedí uno nuevo.'], 422);
+        }
+
+        Cache::forget($this->llave($email));
+        $user->forceFill(['password' => Hash::make($datos['password'])])->save();
+        $user->tokens()->delete(); // cierra las sesiones abiertas
+
+        return response()->json(['success' => true, 'message' => 'Listo, ya podés entrar con tu contraseña nueva.']);
+    }
+
+    private function llave(string $email): string
+    {
+        return 'recuperacion:'.sha1($email);
+    }
+}

@@ -50,6 +50,11 @@ class Product extends Model
         return $this->hasMany(OrderItem::class);
     }
 
+    public function favoritedBy()
+    {
+        return $this->belongsToMany(User::class, 'product_favorites')->withTimestamps();
+    }
+
     // No se appendea una URL de portada: dispararía N+1. Los controladores
     // siempre hacen with('images') y el front usa images[0].url.
     public function getIsAvailableAttribute(): bool

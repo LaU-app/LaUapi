@@ -16,7 +16,10 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        //
+        // Estrategia de "Para vos": se cambia en config/foro.php sin tocar el feed.
+        $this->app->bind(\App\Services\Foro\Feed\EstrategiaFeed::class, fn ($app) => $app->make(config('foro.estrategia')));
+        // Por dónde se entera cada mesa de estudio
+        $this->app->bind(\App\Contracts\CanalDeMesa::class, \App\Services\Mesas\CanalPusher::class);
     }
 
     /**

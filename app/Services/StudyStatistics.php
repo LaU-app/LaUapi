@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\StudyInterval;
+use App\Models\StudySession;
 use App\Models\User;
 use Carbon\CarbonImmutable;
 
@@ -46,5 +47,45 @@ class StudyStatistics
                 'seconds' => (int) ($days[$week->addDays($n)->toDateString()] ?? 0),
             ])->all(),
         ];
+    }
+
+    /** @return array{from: string, to: string, days: array<string, int>, top: array} */
+    public function calendar(User $user, int $weeks): array
+    {
+        $today = CarbonImmutable::now(config('study.timezone'))->startOfDay();
+        $from = $today->startOfWeek()->subWeeks($weeks - 1);
+
+        return [
+            'from' => $from->toDateString(), 'to' => $today->toDateString(),
+            'days' => StudyInterval::query()->whereHas('session', fn ($q) => $q->where('user_id', $user->id))
+                ->whereBetween('studied_on', [$from->toDateString(), $today->toDateString()])
+                ->selectRaw('studied_on, SUM(duration_seconds) as seconds')->groupBy('studied_on')->orderBy('studied_on')
+                ->pluck('seconds', 'studied_on')->map(fn ($s) => (int) $s)->all(),
+            // Una tarea renombrada sigue siendo la misma; lo que se estudió sin tarea va junto
+            'top' => $user->studySessions()->with('task:id,title')->where('duration_seconds', '>', 0)
+                ->where('started_at', '>=', $today->subDays(29)->utc())
+                ->selectRaw('task_id, SUM(duration_seconds) as seconds, COUNT(*) as sessions')
+                ->groupBy('task_id')->orderByDesc('seconds')->limit(5)->get()
+                ->map(fn ($s) => ['task_id' => $s->task_id, 'title' => $s->task?->title, 'seconds' => (int) $s->seconds, 'sessions' => (int) $s->sessions])->all(),
+        ];
+    }
+
+    /**
+     * Personas distintas con un bloque en marcha, sin contarte. Un bloque que quedó abierto (se cerró la app) deja de contar
+     * diez minutos después de cuando debía terminar.
+     */
+    public function focusingNow(User $user): int
+    {
+        $running = fn () => StudySession::query()->where('status', 'running')->where('user_id', '!=', $user->id);
+        $targets = $running()->where('started_at', '>=', now()->subMinutes(130))->distinct()->pluck('target_seconds');
+        if ($targets->isEmpty()) {
+            return 0;
+        }
+
+        return $running()->where(function ($q) use ($targets) {
+            foreach ($targets as $target) {
+                $q->orWhere(fn ($w) => $w->where('target_seconds', $target)->where('started_at', '>=', now()->subSeconds($target + 600)));
+            }
+        })->distinct()->count('user_id');
     }
 }

@@ -9,7 +9,7 @@ use Illuminate\Validation\Rule;
 
 class OrderController extends MarketplaceController
 {
-    private const RELATIONS = ['items', 'buyer:id,name,username,imagen', 'seller:id,name,username,imagen', 'store:'.\App\Models\Store::CARD_COLUMNS];
+    private const RELATIONS = ['items', 'buyer:id,name,username,imagen,retrato', 'seller:id,name,username,imagen,retrato', 'store:'.\App\Models\Store::CARD_COLUMNS];
 
     public function store(Request $request, OrderCheckoutService $checkout)
     {

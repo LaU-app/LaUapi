@@ -293,7 +293,7 @@ class FollowerController extends Controller
 
             // Cargo los seguidores con información básica y paginación
             $followers = $user->followers()
-                ->select(['users.id', 'users.name', 'users.username', 'users.imagen', 'users.insignia'])
+                ->select(['users.id', 'users.name', 'users.username', 'users.imagen', 'users.insignia', 'users.retrato'])
                 ->paginate(20);
 
             // Transformo cada seguidor para agregar la URL completa de la imagen
@@ -347,7 +347,7 @@ class FollowerController extends Controller
 
             // Cargo los usuarios que sigue con información básica y paginación
             $following = $user->following()
-                ->select(['users.id', 'users.name', 'users.username', 'users.imagen', 'users.insignia'])
+                ->select(['users.id', 'users.name', 'users.username', 'users.imagen', 'users.insignia', 'users.retrato'])
                 ->paginate(20);
 
             // Transformo cada usuario para agregar la URL completa de la imagen

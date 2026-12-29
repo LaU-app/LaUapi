@@ -2,34 +2,40 @@
 
 namespace App\Services;
 
+use App\Models\Mesa;
 use App\Models\StudySession;
 use App\Models\User;
+use App\Services\Mesas\RelojDeMesa;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 class StudySessionService
 {
-    public function start(User $user, array $data): StudySession
+    /** Con una mesa, el bloque dura lo que le queda al de la mesa y termina a la misma hora para todos. */
+    public function start(User $user, array $data, ?Mesa $mesa = null): StudySession
     {
-        return DB::transaction(function () use ($user, $data) {
+        return DB::transaction(function () use ($user, $data, $mesa) {
             User::whereKey($user->id)->lockForUpdate()->firstOrFail();
             $existing = $user->studySessions()->where('uuid_cliente', $data['uuid_cliente'])->first();
             if ($existing) {
                 return $existing;
             }
             if ($user->studySessions()->where('status', 'running')->exists()) {
-                abort(409, 'Ya tienes una sesión activa. Recupérala o cancélala antes de iniciar otra.');
+                abort(409, 'Ya tenés una sesión activa. Recuperala o cancelala antes de iniciar otra.');
             }
             $task = isset($data['task_id']) ? $user->tasks()->findOrFail($data['task_id']) : null;
             if ($task && in_array($task->status, ['completed', 'cancelled'])) {
                 throw ValidationException::withMessages(['task_id' => 'Esta tarea ya está cerrada.']);
             }
+            $bloque = $mesa ? RelojDeMesa::de($mesa)?->bloque(now()->timestamp) : null;
+            abort_if($mesa && ! $bloque, 409, 'La mesa no está en un bloque de enfoque ahora.');
             $preferences = $user->studyPreference()->first();
             $session = $user->studySessions()->create([
                 'uuid_cliente' => $data['uuid_cliente'], 'task_id' => $task?->id,
                 'activity' => $data['activity'] ?? $task?->title,
-                'target_seconds' => ($preferences?->focus_minutes ?? 25) * 60,
+                'target_seconds' => $bloque['segundos'] ?? ($preferences?->focus_minutes ?? 25) * 60,
+                'mesa_id' => $mesa?->id, 'ends_at' => $bloque['termina'] ?? null,
                 'started_at' => now()->startOfSecond(), 'status' => 'running',
             ]);
             if ($task) {

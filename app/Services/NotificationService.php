@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Notification;
+use App\Models\Mesa;
 use App\Models\User;
 use App\Models\Post;
 use App\Models\Comentario;
@@ -63,6 +64,24 @@ class NotificationService
             return $notification;
         } catch (\Exception $e) {
             Log::error('Error creating follow notification: ' . $e->getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * Invitación a una mesa de estudio. Volver a invitar a la misma mesa renueva el aviso, no lo repite.
+     */
+    public function createMesaNotification(User $de, User $para, Mesa $mesa): ?Notification
+    {
+        try {
+            Notification::where('user_id', $para->id)->where('from_user_id', $de->id)->where('type', Notification::TYPE_MESA)->where('data->mesa', $mesa->codigo)->delete();
+            $aviso = Notification::create(['user_id' => $para->id, 'from_user_id' => $de->id, 'type' => Notification::TYPE_MESA, 'data' => ['mesa' => $mesa->codigo, 'nombre' => $mesa->nombre]]);
+            NotificationController::sendPushNotification($para->id, 'Te guardaron un lugar', "{$de->name} te invitó a estudiar en «{$mesa->nombre}»", ['type' => 'mesa', 'mesa' => $mesa->codigo, 'notification_id' => (string) $aviso->id]);
+
+            return $aviso;
+        } catch (\Exception $e) {
+            Log::error('Error creating mesa notification: '.$e->getMessage());
+
             return null;
         }
     }
@@ -144,9 +163,7 @@ class NotificationService
         try {
             $commentPreview = null;
             if ($commentText) {
-                $commentPreview = strlen($commentText) > 100
-                    ? substr($commentText, 0, 100) . '...'
-                    : $commentText;
+                $commentPreview = \Illuminate\Support\Str::limit($commentText, 100);
             }
 
             // Crear notificación en la base de datos
@@ -247,6 +264,46 @@ class NotificationService
      * @param Comentario $newReply El nuevo comentario (la respuesta)
      * @param Post $post La publicación original
      */
+    public function createUtilidadNotification(User $quien, Post|Comentario $contenido): ?Notification
+    {
+        if ($contenido->user_id === $quien->id) {
+            return null;
+        }
+
+        try {
+            $esRespuesta = $contenido instanceof Comentario;
+            $postId = $esRespuesta ? $contenido->post_id : $contenido->id;
+            // Quitar y volver a marcar no genera otro aviso.
+            $previa = Notification::where('user_id', $contenido->user_id)->where('from_user_id', $quien->id)
+                ->where('type', Notification::TYPE_UTILIDAD)->where('post_id', $postId)->get()
+                ->first(fn ($n) => ($n->data['comentario_id'] ?? null) === ($esRespuesta ? $contenido->id : null));
+            if ($previa) {
+                return $previa;
+            }
+
+            $notification = Notification::create([
+                'user_id' => $contenido->user_id,
+                'from_user_id' => $quien->id,
+                'type' => Notification::TYPE_UTILIDAD,
+                'post_id' => $postId,
+                'data' => ['comentario_id' => $esRespuesta ? $contenido->id : null, 'name' => $quien->name, 'username' => $quien->username],
+            ]);
+
+            NotificationController::sendPushNotification(
+                $contenido->user_id,
+                $esRespuesta ? 'Tu respuesta sirvió' : 'Tu publicación sirvió',
+                $esRespuesta ? "A {$quien->name} le sirvió tu respuesta" : "A {$quien->name} le sirvió tu publicación",
+                ['type' => 'comment', 'post_id' => (string) $postId, 'user_id' => (string) $quien->id, 'notification_id' => (string) $notification->id]
+            );
+
+            return $notification;
+        } catch (\Throwable $e) {
+            Log::error('Error creating utilidad notification: '.$e->getMessage());
+
+            return null;
+        }
+    }
+
     public function createCommentReplyNotification(User $sender, Comentario $parentComment, Comentario $newReply, Post $post): ?Notification
     {
         try {
@@ -257,9 +314,7 @@ class NotificationService
                 return null;
             }
 
-            $commentPreview = strlen($newReply->comentario) > 30
-                ? substr($newReply->comentario, 0, 30) . '...'
-                : $newReply->comentario;
+            $commentPreview = \Illuminate\Support\Str::limit($newReply->comentario, 80);
                 
             // 2. Crear notificación en la base de datos
             $notification = Notification::create([

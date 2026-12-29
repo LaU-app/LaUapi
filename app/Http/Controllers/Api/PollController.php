@@ -10,41 +10,14 @@ use Illuminate\Support\Facades\Auth;
 
 class PollController extends Controller
 {
-    public function index()
+    public function index(Request $request)
     {
         try {
-            $polls = Poll::with(['user', 'options.votes'])
-                ->withCount('votes')
-                ->where('expires_at', '>', now())
-                ->orWhere('expires_at', '<=', now())
-                ->latest()
-                ->paginate(20);
+            $viewer = $request->user('sanctum');
+            $polls = $this->consulta($viewer)->latest()->orderByDesc('id')->paginate(20);
+            $polls->getCollection()->transform(fn ($poll) => $this->presentar($poll));
 
-            $polls->getCollection()->transform(function ($poll) {
-                if ($poll->user && $poll->user->imagen) {
-                    $poll->user->imagen_url = url('perfiles/' . $poll->user->imagen);
-                }
-
-                $totalVotes = $poll->votes_count;
-                $poll->options->transform(function ($option) use ($totalVotes) {
-                    $voteCount = $option->votes->count();
-                    $option->vote_count = $voteCount;
-                    $option->percentage = $totalVotes > 0 ? round(($voteCount / $totalVotes) * 100, 1) : 0;
-                    unset($option->votes);
-                    return $option;
-                });
-
-                $poll->is_closed = $poll->isClosed();
-                $poll->time_remaining = $poll->time_remaining;
-                $poll->user_has_voted = Auth::check() ? $poll->userHasVoted(Auth::id()) : false;
-
-                return $poll;
-            });
-
-            return response()->json([
-                'success' => true,
-                'data' => $polls
-            ]);
+            return response()->json(['success' => true, 'data' => $polls]);
         } catch (\Exception $e) {
             return response()->json([
                 'success' => false,
@@ -52,6 +25,40 @@ class PollController extends Controller
                 'error' => $e->getMessage()
             ], 500);
         }
+    }
+
+    /** Visibles para quien mira, con conteos en la consulta. La ruta es pública: la sesión se lee del token. */
+    private function consulta($viewer)
+    {
+        return Poll::query()
+            ->where(function ($q) use ($viewer) {
+                $q->where('visibility', 'public')->orWhereNull('visibility');
+                if ($viewer) {
+                    $q->orWhere('user_id', $viewer->id)
+                        ->orWhereIn('user_id', fn ($s) => $s->select('user_id')->from('followers')->where('follower_id', $viewer->id));
+                }
+            })
+            ->with(['user', 'options' => fn ($q) => $q->withCount('votes')])
+            ->withCount('votes')
+            ->withExists(['votes as user_has_voted' => fn ($q) => $q->where('user_id', $viewer?->id ?? 0)]);
+    }
+
+    private function presentar(Poll $poll): Poll
+    {
+        if ($poll->user && $poll->user->imagen) {
+            $poll->user->imagen_url = url('perfiles/' . $poll->user->imagen);
+        }
+        $total = $poll->votes_count;
+        $poll->options->each(function ($option) use ($total) {
+            $option->vote_count = $option->votes_count;
+            $option->percentage = $total > 0 ? round(($option->votes_count / $total) * 100, 1) : 0;
+            unset($option->votes_count);
+        });
+        $poll->user_has_voted = (bool) $poll->user_has_voted;
+        $poll->is_closed = $poll->isClosed();
+        $poll->time_remaining = $poll->time_remaining;
+
+        return $poll;
     }
 
     public function store(Request $request)
@@ -62,9 +69,14 @@ class PollController extends Controller
                 'options' => 'required|array|min:2|max:5',
                 'options.*.text' => 'required|string|max:100',
                 'expires_in_hours' => 'required|integer|min:1|max:72',
+                'visibility' => 'nullable|in:public,followers',
+                'client_uuid' => 'nullable|uuid',
             ]);
 
             $user = Auth::user();
+            if ($request->filled('client_uuid') && ($existente = $this->consulta($user)->where('client_uuid', $request->client_uuid)->where('user_id', $user->id)->first())) {
+                return response()->json(['success' => true, 'data' => $this->presentar($existente), 'message' => 'Encuesta creada exitosamente']);
+            }
             $expiresAt = now()->addHours($request->expires_in_hours);
 
             $poll = Poll::create([
@@ -72,6 +84,7 @@ class PollController extends Controller
                 'question' => $request->question,
                 'visibility' => $request->visibility ?? 'public',
                 'expires_at' => $expiresAt,
+                'client_uuid' => $request->client_uuid,
             ]);
 
             foreach ($request->options as $optionData) {
@@ -116,39 +129,12 @@ class PollController extends Controller
         }
     }
 
-    public function show($id)
+    public function show(Request $request, $id)
     {
         try {
-            $poll = Poll::with(['user', 'options.votes'])
-                ->withCount('votes')
-                ->findOrFail($id);
-
-            if ($poll->user && $poll->user->imagen) {
-                $poll->user->imagen_url = url('perfiles/' . $poll->user->imagen);
-            }
-
-            $totalVotes = $poll->votes_count;
-            $poll->options->transform(function ($option) use ($totalVotes) {
-                $voteCount = $option->votes->count();
-                $option->vote_count = $voteCount;
-                $option->percentage = $totalVotes > 0 ? round(($voteCount / $totalVotes) * 100, 1) : 0;
-                unset($option->votes);
-                return $option;
-            });
-
-            $poll->is_closed = $poll->isClosed();
-            $poll->time_remaining = $poll->time_remaining;
-            $poll->user_has_voted = Auth::check() ? $poll->userHasVoted(Auth::id()) : false;
-
-            return response()->json([
-                'success' => true,
-                'data' => $poll
-            ]);
+            return response()->json(['success' => true, 'data' => $this->presentar($this->consulta($request->user('sanctum'))->findOrFail($id))]);
         } catch (\Illuminate\Database\Eloquent\ModelNotFoundException $e) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Encuesta no encontrada'
-            ], 404);
+            return response()->json(['success' => false, 'message' => 'Encuesta no encontrada'], 404);
         } catch (\Exception $e) {
             return response()->json([
                 'success' => false,
