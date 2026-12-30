@@ -20,8 +20,6 @@ class EmailVerificationController extends Controller
 
     /**
      * POST /api/auth/email/send-code
-     * Genera un código de 6 dígitos y lo envía al correo del usuario autenticado.
-     * Sirve también para "reenviar código".
      */
     public function sendCode(Request $request): JsonResponse
     {
@@ -34,7 +32,6 @@ class EmailVerificationController extends Controller
             ]);
         }
 
-        // Cooldown entre envíos
         $lastSent = Cache::get($this->cooldownKey($user->id));
         if ($lastSent) {
             $retryAfter = self::RESEND_COOLDOWN_SECONDS - (now()->timestamp - $lastSent);
@@ -47,9 +44,9 @@ class EmailVerificationController extends Controller
         }
 
         $code      = str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT);
-        $expiresAt = now()->addMinutes(self::CODE_TTL_MINUTES);
+        $issuedAt  = now();
+        $expiresAt = $issuedAt->copy()->addMinutes(self::CODE_TTL_MINUTES);
 
-        // Guardamos solo el hash del código (nunca el código en claro)
         Cache::put($this->codeKey($user->id), [
             'hash'       => Hash::make($code),
             'attempts'   => 0,
@@ -60,6 +57,7 @@ class EmailVerificationController extends Controller
             Mail::to($user->email)->send(
                 new VerificationCodeMail($user, $code, self::CODE_TTL_MINUTES)
             );
+
         } catch (\Throwable $e) {
             Log::error('Error enviando código de verificación', [
                 'user_id' => $user->id,
@@ -87,7 +85,6 @@ class EmailVerificationController extends Controller
 
     /**
      * POST /api/auth/email/verify-code
-     * Body: { "code": "123456" }
      */
     public function verifyCode(Request $request): JsonResponse
     {
@@ -111,7 +108,7 @@ class EmailVerificationController extends Controller
         $key  = $this->codeKey($user->id);
         $data = Cache::get($key);
 
-        if (!$data) {
+        if (! $data) {
             return response()->json([
                 'message' => 'El código expiró o no existe. Solicita uno nuevo.',
                 'expired' => true,
@@ -127,19 +124,16 @@ class EmailVerificationController extends Controller
             ], 429);
         }
 
-        if (!Hash::check($request->code, $data['hash'])) {
+        if (! Hash::check($request->code, $data['hash'])) {
             $data['attempts']++;
             Cache::put($key, $data, Carbon::createFromTimestamp($data['expires_at']));
 
-            $left = self::MAX_ATTEMPTS - $data['attempts'];
-
             return response()->json([
                 'message'            => 'Código incorrecto.',
-                'attempts_remaining' => $left,
+                'attempts_remaining' => self::MAX_ATTEMPTS - $data['attempts'],
             ], 422);
         }
 
-        // Código correcto
         $user->forceFill(['email_verified_at' => now()])->save();
         Cache::forget($key);
         Cache::forget($this->cooldownKey($user->id));

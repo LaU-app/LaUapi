@@ -16,16 +16,31 @@ class VerificationCodeMail extends Mailable
     public function __construct(
         public User $user,
         public string $code,
-        public int $minutes = 10,
+        public int $expiresInMinutes = 10,
     ) {}
 
     public function envelope(): Envelope
     {
-        return new Envelope(subject: 'Tu código de verificación de LaU');
+        return new Envelope(
+            subject: 'Tu código de verificación — LaU',
+        );
     }
 
     public function content(): Content
     {
-        return new Content(view: 'emails.verification-code');
+        $emitido = now();
+        $expira  = $emitido->copy()->addMinutes($this->expiresInMinutes);
+
+        return new Content(
+            view: 'emails.verification-code',
+            with: [
+                'codigo'  => $this->code,
+                'email'   => $this->user->email,
+                'nombre'  => $this->user->name ?? $this->user->nombre ?? 'estudiante',
+                'minutos' => $this->expiresInMinutes,
+                'emitido' => $emitido->format('d M, g:i a'),
+                'expira'  => $expira->format('g:i a'),
+            ],
+        );
     }
 }
